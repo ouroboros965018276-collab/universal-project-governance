@@ -31,7 +31,36 @@ def _earlier_paths(active):
     return set(active.get("review_paths", [])) | set(active.get("last_outcome", {}).get("changed_files", []))
 
 
-def retain_scope(active, payload, root=None):
+def _check_report_capacity(entry, paths):
+    """Estimate the final entry without modifying or publishing any evidence."""
+    # A deleted path may return. Budget a full digest and mode for every path.
+    files = [dict(path=p, sha256="0" * 64, executable=73) for p in sorted(paths)]
+    check = dict(status="passed", findings=[], evidence=["x"])
+    estimate = dict(entry, changed_files=sorted(paths), status="complete",
+                    completion_review=dict(files=files, review=check, audit=check))
+    if "task_state" in entry:
+        # Each outstanding unit needs evidence in both progress and retained
+        # state. Allow for a short source reference per unit and criterion.
+        state = entry["task_state"]
+        proof = dict(evidence=["x"], sources=files[:1])
+        completed = dict(state["completed"])
+        for unit in state["units"]:
+            key = unit["id"]
+            if key not in completed:
+                completed[key] = dict(unit=unit, result=dict(id=key, status="passed", **proof))
+        progress = entry["task_progress"]
+        criteria = {item["criterion"]: item for item in progress.get("acceptance", [])}
+        for criterion in entry["task_contract"]["acceptance"]:
+            criteria.setdefault(criterion, dict(criterion=criterion, **proof))
+        estimate["task_progress"] = dict(revision=state["revision"], next_action=None,
+                                         results=[row["result"] for row in completed.values()],
+                                         acceptance=list(criteria.values()))
+        estimate["task_state"] = dict(state, completed=completed)
+    if len(json.dumps(estimate, ensure_ascii=False).encode("utf-8")) > MAX_REPORT_BYTES:
+        raise ValueError("completion review file identities and metadata exceed report capacity; split the work before advancing")
+
+
+def retain_scope(active, payload, root=None, pending=()):
     """A later stage cannot erase an earlier edit, even after a revert or without Git."""
     if root is not None:
         for path in payload["changed_files"]:
@@ -49,12 +78,7 @@ def retain_scope(active, payload, root=None):
     if len({_key(path) for path in paths}) != len(paths):
         raise ValueError("completion review contains conflicting path spellings")
     if root is not None:
-        # A stage can fit while the mandatory final list plus hashes cannot.
-        # Reserve a full identity even for a path currently absent: it may return.
-        files = [dict(path=p, sha256="0" * 64, executable=73) for p in paths]
-        required = dict(changed_files=sorted(paths), completion_review=dict(files=files))
-        if len(json.dumps(required, ensure_ascii=False).encode("utf-8")) >= MAX_REPORT_BYTES:
-            raise ValueError("completion review file identities exceed report capacity; split the work before advancing")
+        _check_report_capacity(payload, paths.union(pending))
     active["review_paths"] = sorted(paths)
 
 

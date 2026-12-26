@@ -430,6 +430,28 @@ class CompletionOutcomeTests(unittest.TestCase):
             later = self.begin(td, True, "later", parent)
             self.assertEqual(self.finish(td, report(later, root=td))["sequence"], 3)
 
+    def test_last_slot_recovery_does_not_excuse_unrelated_current_state_drift(self):
+        import hashlib
+        with tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:
+            tool.index()["project_binding"]["max_reports"] = 1
+            tool.ensure(td, field_test_reporting=True)
+            state = write(Path(td) / "other.json", {})
+            ref = dict(path=state.name, sha256=hashlib.sha256(state.read_bytes()).hexdigest())
+            start = dict(workflow_id="last", change=change(), task_contract=task_contract(), current_state=ref)
+            tool.begin_workflow(td, write(Path(td) / "start.json", start))
+            value = report(start, root=td)
+            with patch.object(tool, "_reconcile_completion", side_effect=OSError("synthetic crash")):
+                with self.assertRaises(OSError):
+                    self.finish(td, value)
+            (Path(td) / "runtime.py").write_bytes(b"drifted")
+            write(state, {"unrelated": True})
+            self.assertFalse(self.finish(td, value)["completed"])
+            with self.assertRaisesRegex(ValueError, "not healthy"):
+                tool.export_reports(td, Path(td) / "export.json")
+            write(state, {})
+            tool.export_reports(td, Path(td) / "export.json")
+            self.assertFalse(tool.status(td)["ok"])
+
     def test_multiple_partial_stages_are_ordered_idempotent_and_preserve_history(self):
         for reporting in (False, True):
             with self.subTest(reporting=reporting), tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:

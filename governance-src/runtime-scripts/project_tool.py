@@ -475,7 +475,17 @@ def status(project, *, _ledger_maintenance=False):
     # A crash in the last slot can leave a reconciled historical report
     # needing a new review. Only verified ledger rotation can free that slot.
     pending_review = binding.get("completion_review_pending")
-    if _ledger_maintenance and pending_review and report_count >= binding["max_reports"]:
+    if _ledger_maintenance and reporting and pending_review and report_count >= binding["max_reports"]:
+        # Only the reconciled event's own reviewed state may be stale here.
+        # Rotation preserves both the original reference and the pending paths.
+        latest = binding.get("latest_change", {})
+        if (state_errors and not binding.get("active_workflow")
+                and pending_review["event_id"] == latest.get("event_id")
+                and pending_review["workflow_id"] == latest.get("workflow_id")
+                and current_state.get("path") in pending_review["paths"]
+                and any(item.get("path") == current_state["path"] and item.get("sha256") == current_state.get("sha256")
+                        for item in latest.get("completion_review", {}).get("files", []))):
+            state_errors = []
         pending_review = None
         if git_state.get("result", {}).get("reason") == "validated-source-drift":
             git_pending = bool(git_state.get("journal"))
@@ -974,11 +984,6 @@ def _publish_outcome(project, payload, ensured, binding, *, require_active):
     from completion_review import verify_completion
     root = project_root(project)
     task_state = evaluate(root, payload, active)
-    if payload["status"] != "complete":
-        # Validate paths before either durable write. Recovery retains the
-        # original observations even when the underlying files have changed.
-        from completion_review import retain_scope
-        retain_scope(dict(active or {}), payload, root)
     reports = ledger["reports"] if reporting else []
     epoch = ledger["epoch"] if reporting else latest.get("epoch", 0)
     prior = max(latest.get("sequence", 0), (active or {}).get("last_outcome", {}).get("sequence", 0))
@@ -997,6 +1002,12 @@ def _publish_outcome(project, payload, ensured, binding, *, require_active):
             entry["task_contract"] = active["task_contract"]
             entry["task_state"] = task_state
     validate_report(entry)
+    if payload["status"] != "complete":
+        # Budget against the complete serialized entry, including the start
+        # facts and current plan, before either durable write.
+        from completion_review import retain_scope
+        pending = binding.get("completion_review_pending", {}).get("paths", [])
+        retain_scope(dict(active or {}), entry, root, pending)
     verify_completion(root, entry, binding)
     if task_state is not None:
         verify_evidence(root, entry)
