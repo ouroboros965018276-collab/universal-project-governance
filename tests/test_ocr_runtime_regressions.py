@@ -152,14 +152,25 @@ class OcrRuntimeRegressions(unittest.TestCase):
         acquired.close.assert_called_once()
 
     def test_report_completion_uses_git_finish_path(self):
+        ensured = {"field_test_reporting": True, "binding": self.root / ".governance/upg.json"}
         binding = {"git_checkpoint": {"enabled": True}}
-        with patch.object(PROJECT, "ensure", return_value={"field_test_reporting": True}), \
-             patch.object(PROJECT, "_read_report", return_value={"status": "complete"}), \
-             patch.object(PROJECT, "config", return_value={"binding_file": ".governance/upg.json"}), \
-             patch.object(PROJECT, "load_json", return_value=binding), \
-             patch.object(PROJECT, "finish_workflow", return_value={"git_checkpoint": "ran"}) as finish:
-            self.assertEqual(PROJECT.record_report(self.root, "report.json"), {"git_checkpoint": "ran"})
-        finish.assert_called_once_with(self.root, "report.json")
+        for entry in (PROJECT.record_report, PROJECT.finish_workflow):
+            payload = {"status": "complete"}
+            checkpoint = Mock(return_value={"status": "committed"})
+            with self.subTest(entry=entry.__name__), \
+                 patch.object(PROJECT, "ensure", return_value=ensured), \
+                 patch.object(PROJECT, "_read_report", return_value=payload) as read, \
+                 patch.object(PROJECT, "load_json", return_value=binding), \
+                 patch.object(PROJECT, "_publish_outcome", return_value={"event_id": "stage"}) as publish, \
+                 patch.dict(sys.modules, git_checkpoint=SimpleNamespace(run_checkpoint=checkpoint)):
+                result = entry(self.root, "report.json")
+                read.assert_called_once_with("report.json")
+                publish.assert_called_once_with(self.root, payload, ensured, binding, require_active=True)
+                checkpoint.assert_called_once()
+                self.assertIs(publish.call_args.args[1], payload)
+                self.assertIs(checkpoint.call_args.args[2], payload)
+                self.assertEqual(checkpoint.call_args.args[3], "stage")
+                self.assertEqual(result["git_checkpoint"]["status"], "committed")
 
     def test_failed_git_baseline_is_not_persisted_as_workflow_start(self):
         index = COMPILER.compile_index(SOURCE, json.loads((SOURCE / "model/governance-model.json").read_text()))
