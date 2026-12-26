@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Current candidate: **3.0.0-rc.20.10 — Governed Task Lifecycle**.
+Current candidate: **3.0.0-rc.20.11 — Governed Task Lifecycle**.
 
 ## First modifying activation
 

@@ -1,6 +1,6 @@
 # 当前项目状态
 
-当前候选：**3.0.0-rc.20.10 — Governed Task Lifecycle**。版本来自[规范模型](governance-src/model/governance-model.json)，包由编译器生成；[模块导航](MODULE_MAP.md)定位规范、契约、消费者和测试。
+当前候选：**3.0.0-rc.20.11 — Codex 本地 Git 兼容性**。2026-11-22 修复 Codex 桌面 Sites 传输配置误触发本地检查点保护的问题。桌面自动观察器仍依赖项目会话所有权及既有人工工作流边界，细节见[Git 检查点](docs/git-checkpoints.md)。版本来自[规范模型](governance-src/model/governance-model.json)，包由编译器生成；[模块导航](MODULE_MAP.md)定位规范、契约、消费者和测试。
 
 本次修改为 **2026-10-24（Asia/Shanghai），RC20.10**：按用户追加要求，将 pstack 的开展和进行流程进一步融合到 UPG。所有维护任务按比例明确结果、范围、验收、事实与关键未知；非平凡工作按风险、依赖和写入所有权组织可验证单元。新跟踪开始需要有界 task_contract，阶段结果用现有生命周期中的 task_progress 约束依赖、当前证据、下一行动和显式重规划。原始目标、范围、验收与开始事实保留，旧活动和历史不补造计划。大批重复工作先用首个真实单元检验说明和配方，委派结果、覆盖与晚到产物按来源对账，不增加调度器或账本。
 

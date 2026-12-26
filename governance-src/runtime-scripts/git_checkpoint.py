@@ -88,8 +88,36 @@ def _relative(value):
 def _check_environment():
     overrides = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES"}
-    if any(k.upper() in overrides or k.upper().startswith("GIT_CONFIG_") for k in os.environ):
+    names = {name.upper() for name in os.environ}
+    config = {key.upper(): value for key, value in os.environ.items()
+              if key.upper().startswith("GIT_CONFIG_")}
+    if names & overrides or (config and not _codex_sites_config(config)):
         raise CheckpointError("git-environment-redirection-unsupported")
+
+
+def _codex_sites_config(config):
+    """Recognize only Sites transport entries, which _env strips from local Git."""
+    count = config.get("GIT_CONFIG_COUNT", "")
+    if not re.fullmatch(r"[1-9]|[12][0-9]|3[0-2]", count):
+        return False
+    fields = set(config) - {"GIT_CONFIG_COUNT"}
+    for index in range(int(count)):
+        key = "GIT_CONFIG_KEY_%d" % index
+        value = "GIT_CONFIG_VALUE_%d" % index
+        if not {key, value} <= fields:
+            return False
+        transport, _, setting = config[key].lower().partition(".")
+        url, _, option = setting.rpartition(".")
+        if url not in {
+            "https://chatgpt.com/backend-api/codex/sites/git/",
+            "https://chatgpt-staging.com/backend-api/codex/sites/git/",
+        } or (transport, option) not in {
+            ("credential", "helper"), ("credential", "usehttppath"),
+            ("http", "proactiveauth"), ("http", "followredirects"),
+        }:
+            return False
+        fields.difference_update({key, value})
+    return not fields
 
 
 def _head(root, admin=None):
