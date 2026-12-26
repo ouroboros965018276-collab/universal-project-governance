@@ -227,11 +227,20 @@ class CompletionReviewTests(unittest.TestCase):
         start = self.begin(True)
         stage = report(start, "partial", root=self.root)
         paths = ["src/runtime/models/module_%03d.py" % n for n in range(400)]
-        stage.update(checkpoint_id="too-large", changed_files=paths)
         before = self.durable()
-        with self.assertRaisesRegex(ValueError, "report capacity"):
-            self.finish(stage)
-        self.assertEqual(before, self.durable())
+        # At 367 the file list alone fits. The mandatory start facts,
+        # contract, progress and review evidence make the final entry too big.
+        for count in (400, 367):
+            stage.update(checkpoint_id="too-large", changed_files=paths[:count])
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "report capacity"):
+                self.finish(stage)
+            self.assertEqual(before, self.durable())
+        stage.update(checkpoint_id="fits", changed_files=paths[:300])
+        self.finish(stage)
+        final = self.payload(start, paths[:1])
+        final["changed_files"] = paths[:300]
+        self.finish(reviewed_report(final, self.root))
+        self.assertIsNone(tool.status(self.root)["active_workflow"])
 
     def test_contradictory_pass_rejected_before_publication(self):
         start = self.begin(True)
@@ -286,17 +295,24 @@ class CompletionReviewTests(unittest.TestCase):
         self.assertEqual(tool.status(self.root)["latest_change"], final["latest_change"])
 
     def test_verified_rotation_of_last_slot_after_drift_preserves_recovery(self):
+        import hashlib
         tool.index()["project_binding"]["max_reports"] = 1
-        start = self.begin(True)
-        value = self.payload(start)
+        tool.ensure(self.root, field_test_reporting=True)
+        current = write(self.root / "state.json", {})
+        def reference():
+            return dict(path=current.name, sha256=hashlib.sha256(current.read_bytes()).hexdigest())
+        start = dict(workflow_id="reviewed-task", change=change(), task_contract=task_contract(), current_state=reference())
+        tool.begin_workflow(self.root, write(self.root / ".governance/start.json", start))
+        value = self.payload(start, (current.name,))
         with patch.object(tool, "_reconcile_completion", side_effect=OSError("synthetic crash")):
             with self.assertRaises(OSError):
                 self.finish(value)
-        (self.root / "runtime.py").write_bytes(b"changed after ledger publication")
+        write(current, {"reviewed": True})
         with self.assertRaisesRegex(ValueError, "not healthy"):
             tool.export_reports(self.root, self.root / "export.json")
         self.assertFalse(self.finish(value)["completed"])
         pending = tool.status(self.root)["completion_review_pending"]
+        self.assertEqual(pending["paths"], [current.name])
         with self.assertRaisesRegex(ValueError, "export current evidence"):
             tool.purge_reports(self.root, True)
         tool.export_reports(self.root, self.root / "export.json")
@@ -304,10 +320,14 @@ class CompletionReviewTests(unittest.TestCase):
         state = tool.status(self.root)
         self.assertFalse(state["ok"])
         self.assertEqual(pending, state["completion_review_pending"])
-        fresh = dict(workflow_id="fresh", change=change(), task_contract=task_contract())
+        self.assertEqual(state["current_state"], start["current_state"])
+        fresh = dict(workflow_id="fresh", change=change(), task_contract=task_contract(), current_state=start["current_state"])
         fresh["change"]["parent_event_id"] = state["latest_change"]["event_id"]
+        with self.assertRaisesRegex(ValueError, "current_state changed"):
+            tool.begin_workflow(self.root, write(self.root / ".governance/fresh.json", fresh))
+        fresh["current_state"] = reference()
         tool.begin_workflow(self.root, write(self.root / ".governance/fresh.json", fresh))
-        self.assertEqual(self.finish(self.payload(fresh))["sequence"], 2)
+        self.assertEqual(self.finish(self.payload(fresh, (current.name,)))["sequence"], 2)
         self.assertTrue(tool.status(self.root)["ok"])
 
     def test_legacy_completed_receipt_is_readable_and_exact_retry_stays_historical(self):
