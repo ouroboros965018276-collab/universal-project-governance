@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,6 +17,35 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "governance-src/runtime-scripts"))
 import git_checkpoint
+
+
+class GitEnvironmentTests(unittest.TestCase):
+    sites = {
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "credential.https://chatgpt.com/backend-api/codex/sites/git/.helper",
+        "GIT_CONFIG_VALUE_0": "fixture-only",
+        "GIT_CONFIG_KEY_1": "http.https://chatgpt-staging.com/backend-api/codex/sites/git/.followRedirects",
+        "GIT_CONFIG_VALUE_1": "false",
+    }
+
+    def test_sites_config_is_recognized_but_not_forwarded(self):
+        with patch.dict(os.environ, self.sites, clear=True):
+            git_checkpoint._check_environment()
+            self.assertFalse(set(self.sites) & git_checkpoint._env().keys())
+
+    def test_unrecognized_or_incomplete_config_and_git_redirection_still_fail(self):
+        cases = [
+            {**self.sites, "GIT_CONFIG_KEY_1": "core.hooksPath"},
+            {**self.sites, "GIT_CONFIG_KEY_1": "http.https://chatgpt.com/.followRedirects"},
+            {**self.sites, "GIT_CONFIG_COUNT": "3"},
+            {**self.sites, "GIT_CONFIG_VALUE_2": "extra"},
+            {**self.sites, "GIT_CONFIG_PARAMETERS": "injected"},
+            {**self.sites, "GIT_INDEX_FILE": "another-index"},
+        ]
+        for env in cases:
+            with self.subTest(keys=env.keys()), patch.dict(os.environ, env, clear=True):
+                with self.assertRaisesRegex(git_checkpoint.CheckpointError, "git-environment-redirection"):
+                    git_checkpoint._check_environment()
 
 
 @unittest.skipUnless(shutil.which("git"), "real Git executable is required")
@@ -197,6 +227,8 @@ class GitCheckpointTests(unittest.TestCase):
             with self.subTest(path=path):
                 result = self.checkpoint((path,), event="excluded-" + path)
                 self.assertIn(result["status"], {"blocked", "unchanged"}, result)
+                if path == "ignored/cache.txt":
+                    self.assertEqual(result["reason"], "ignored-selected-path")
                 self.assertEqual(self.head(), before)
                 self.assertEqual(self.git("ls-files", "--", path), b"")
 

@@ -12,10 +12,74 @@ from project_facts import safe_project_path
 MAX_FILES = 512
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
+MAX_REPORT_BYTES = 65536
 
 
 def _key(path):
     return os.path.normcase(path)
+
+
+def _review_path(root, relative):
+    path = safe_project_path(root, relative)
+    if ".git" in relative.lower().split("/") or relative.lower() in {".governance/upg.json", ".governance/field-reports.json"}:
+        raise ValueError("completion review cannot include VCS internals or its tool-owned bookkeeping")
+    return path
+
+
+def _earlier_paths(active):
+    # Older active bindings may have only the most recent checkpoint.
+    return set(active.get("review_paths", [])) | set(active.get("last_outcome", {}).get("changed_files", []))
+
+
+def _check_report_capacity(entry, paths):
+    """Estimate the final entry without modifying or publishing any evidence."""
+    # A deleted path may return. Budget a full digest and mode for every path.
+    files = [dict(path=p, sha256="0" * 64, executable=73) for p in sorted(paths)]
+    check = dict(status="passed", findings=[], evidence=["x"])
+    estimate = dict(entry, changed_files=sorted(paths), status="complete",
+                    completion_review=dict(files=files, review=check, audit=check))
+    if "task_state" in entry:
+        # Each outstanding unit needs evidence in both progress and retained
+        # state. Allow for a short source reference per unit and criterion.
+        state = entry["task_state"]
+        proof = dict(evidence=["x"], sources=files[:1])
+        completed = dict(state["completed"])
+        for unit in state["units"]:
+            key = unit["id"]
+            if key not in completed:
+                completed[key] = dict(unit=unit, result=dict(id=key, status="passed", **proof))
+        progress = entry["task_progress"]
+        criteria = {item["criterion"]: item for item in progress.get("acceptance", [])}
+        for criterion in entry["task_contract"]["acceptance"]:
+            criteria.setdefault(criterion, dict(criterion=criterion, **proof))
+        estimate["task_progress"] = dict(revision=state["revision"], next_action=None,
+                                         results=[row["result"] for row in completed.values()],
+                                         acceptance=list(criteria.values()))
+        estimate["task_state"] = dict(state, completed=completed)
+    if len(json.dumps(estimate, ensure_ascii=False).encode("utf-8")) > MAX_REPORT_BYTES:
+        raise ValueError("completion review file identities and metadata exceed report capacity; split the work before advancing")
+
+
+def retain_scope(active, payload, root=None, pending=()):
+    """A later stage cannot erase an earlier edit, even after a revert or without Git."""
+    if root is not None:
+        for path in payload["changed_files"]:
+            source = _review_path(root, path)
+            try:
+                info = source.stat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("stage review path must be a regular file or deleted file")
+    paths = _earlier_paths(active)
+    paths.update(payload["changed_files"])
+    if len(paths) > MAX_FILES or len(json.dumps(sorted(paths), ensure_ascii=False).encode("utf-8")) > 16384:
+        raise ValueError("completion review cumulative scope exceeds its bounded limit")
+    if len({_key(path) for path in paths}) != len(paths):
+        raise ValueError("completion review contains conflicting path spellings")
+    if root is not None:
+        _check_report_capacity(payload, paths.union(pending))
+    active["review_paths"] = sorted(paths)
 
 
 def capture_sources(root, paths):
@@ -24,13 +88,11 @@ def capture_sources(root, paths):
         raise ValueError("completion review file scope exceeds its bounded limit")
     result, seen, total = {}, set(), 0
     for relative in paths:
-        path = safe_project_path(root, relative)
+        path = _review_path(root, relative)
         key = _key(relative)
         if key in seen:
             raise ValueError("completion review contains duplicate file paths")
         seen.add(key)
-        if ".git" in relative.lower().split("/") or relative.lower() in {".governance/upg.json", ".governance/field-reports.json"}:
-            raise ValueError("completion review cannot include VCS internals or its tool-owned bookkeeping")
         try:
             before = path.stat()
         except FileNotFoundError:
@@ -203,14 +265,13 @@ def matches_git_identity(root, expected):
         return False
 
 
-def _git_scope(root, binding, payload):
+def review_scope(root, binding, payload):
+    """Combine known obligations without attributing unobserved edits to the actor."""
+    active = binding.get("active_workflow") or {}
+    pending = set((binding.get("completion_review_pending") or {}).get("paths", []))
+    earlier = _earlier_paths(active)
     changed = _observed_git_changes(root, binding, payload)
-    if changed is None:
-        return "declared-files"
-    missing = changed - set(payload["changed_files"])
-    if missing:
-        raise ValueError("completion review omits observed Git changes: " + ", ".join(sorted(missing)))
-    return "observed-git-baseline"
+    return pending, earlier, changed
 
 
 def verify_completion(root, payload, binding):
@@ -220,6 +281,10 @@ def verify_completion(root, payload, binding):
     receipt = payload.get("completion_review")
     if not isinstance(receipt, dict):
         raise ValueError("normal completion requires completion_review with review and audit evidence")
+    if payload["integrity"] != "pass" or not any(item.strip() for item in payload["validation"]):
+        raise ValueError("normal completion requires passing integrity and observed validation")
+    if payload["structural_scope"]["overreach_concern"]:
+        raise ValueError("normal completion requires resolution of the scope overreach concern")
     for name in ("review", "audit"):
         check = receipt[name]
         if check["status"] != "passed" or check["findings"] or not check["evidence"]:
@@ -231,20 +296,54 @@ def verify_completion(root, payload, binding):
         raise ValueError("completion review contains duplicate file paths")
     if set(paths) != set(payload["changed_files"]):
         raise ValueError("completion review must cover changed_files exactly")
-    pending = binding.get("completion_review_pending", {})
-    if set(pending.get("paths", [])) - set(paths):
-        raise ValueError("completion review must include the pending recovery scope")
     expected = declared_sources(payload)
     if capture_sources(root, paths) != expected:
         raise ValueError("completion review is stale; review and audit the current affected bytes again")
     from git_checkpoint import CheckpointError
     try:
-        _git_scope(root, binding, payload)
+        pending, earlier, observed = review_scope(root, binding, payload)
     except CheckpointError as error:
         raise ValueError("completion review Git observation failed: " + str(error)) from error
+    for required, reason in ((pending, "must include the pending recovery scope"),
+                             (earlier, "omits earlier stage paths"),
+                             (observed or set(), "omits observed Git changes")):
+        missing = required - set(paths)
+        if missing:
+            raise ValueError("completion review " + reason + ": " + ", ".join(sorted(missing)))
     if capture_sources(root, paths) != expected:
         raise ValueError("completion review sources changed during final observation")
     return expected
+
+
+def review_input(root, paths, workflow_id=None):
+    """Collect scope for the reviewer. Finish independently rechecks the live state."""
+    facts = {}
+    if workflow_id is not None:
+        from project_tool import status
+        from git_checkpoint import CheckpointError
+        binding = status(root)
+        active = binding.get("active_workflow") or {}
+        if active.get("workflow_id") != workflow_id or (
+                not binding.get("ok") and binding.get("reason") not in {"completion-review-pending", "current-state-drift"}):
+            raise ValueError("review requires a reconciled binding and the matching active workflow")
+        try:
+            pending, earlier, observed = review_scope(root, binding, active)
+        except CheckpointError as error:
+            raise ValueError("completion review Git observation failed: " + str(error)) from error
+        # Reject duplicate explicit input even when the same path was independently observed.
+        if len({_key(path) for path in paths}) != len(paths):
+            raise ValueError("completion review contains duplicate file paths")
+        paths = sorted(set(paths) | pending | earlier | (observed or set()))
+        facts["scope"] = {"workflow_id": workflow_id, "earlier": sorted(earlier), "pending": sorted(pending),
+                          "observed_git": sorted(observed) if observed is not None else None}
+        if not binding["ok"]:
+            # The very change under review can replace the referenced state.
+            # Capturing identities is safe. Publication must still reconcile it.
+            facts["scope"]["binding_issue"] = binding["reason"]
+    sources = capture_sources(root, paths)
+    facts["files"] = [dict(path=path, sha256=value[0] if value is not None else None,
+                           executable=value[1] if value is not None else 0) for path, value in sources.items()]
+    return facts
 
 
 def main(argv=None):
@@ -253,13 +352,13 @@ def main(argv=None):
     import sys
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project")
-    parser.add_argument("--path", action="append", required=True)
+    parser.add_argument("--path", action="append", default=[], help="explicit affected path (repeatable)")
+    parser.add_argument("--workflow", help="include earlier stages, pending recovery and observable Git changes")
     args = parser.parse_args(argv)
+    if not args.path and args.workflow is None:
+        parser.error("specify --workflow or at least one --path")
     try:
-        sources = capture_sources(Path(args.project), args.path)
-        files = [dict(path=path, sha256=value[0] if value is not None else None,
-                      executable=value[1] if value is not None else 0) for path, value in sources.items()]
-        print(json.dumps({"files": files}, indent=2, sort_keys=True))
+        print(json.dumps(review_input(Path(args.project), args.path, args.workflow), indent=2, sort_keys=True))
         return 0
     except (OSError, ValueError) as error:
         print("error: " + str(error), file=sys.stderr)

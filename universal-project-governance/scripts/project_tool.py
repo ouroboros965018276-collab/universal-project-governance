@@ -22,6 +22,7 @@ import process_guard as guards
 ROOT = Path(__file__).resolve().parents[1]
 _locks = threading.local()
 CONTROLLED_GUARDS = frozenset({".upg-writer.guard", ".upg-worker.guard", ".upg-validation.guard", ".upg-checkpoint.guard", ".upg-supervisor.guard", ".upg-session.guard"})
+WORKFLOW_STATE = frozenset({"observed_at", "last_outcome", "outcome_receipts", "completion_baseline", "task_state", "review_paths"})
 
 def serialized(fn):
     @functools.wraps(fn)
@@ -60,7 +61,8 @@ def serialized(fn):
 def load_json(path):
     for attempt in range(3):
         try:
-            return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+            from state_tool import load
+            return load(Path(path))
         except PermissionError:
             if attempt == 2:
                 raise
@@ -381,7 +383,7 @@ def ensure(project, field_test_reporting=None):
         if (type(latest_sequence) is not int or latest_sequence < 0 or type(active_sequence) is not int
                 or active_sequence < 0 or type(latest_epoch) is not int or latest_epoch < 0):
             raise ValueError("latest completion sequence/epoch is invalid; reconcile preserved project state before enabling reporting")
-        latest_sequence = max(latest_sequence, active_sequence)
+        latest_sequence = max(latest_sequence, active_sequence, binding.get("current_state_sequence", 0))
         ledger = ledger_default(epoch=latest_epoch, next_sequence=latest_sequence + 1)
     write_json_atomic(report_path, ledger)
     write_json_atomic(binding_path, binding)
@@ -391,7 +393,45 @@ def ensure(project, field_test_reporting=None):
         "field_reports": str(report_path),
         "report_count": len(ledger["reports"]),
     }
-def status(project):
+
+def _pending_outcome(binding, reports):
+    """A ledger commit may survive a crash before the binding was advanced."""
+    active = binding.get("active_workflow", {})
+    stage = active.get("last_outcome", {}).get("sequence", 0)
+    latest = binding.get("latest_change", {}).get("sequence", 0)
+    return any(
+        (active and row.get("workflow_id") == active.get("workflow_id") and row.get("sequence", 0) > stage)
+        or (row.get("status") == "complete" and row.get("sequence", 0) > latest)
+        for row in reports if isinstance(row, dict))
+
+def _check_ledger_position(binding, ledger, *, reserve_completion=False):
+    """Never let a new event mask a pending one or strand a tracked task."""
+    if _pending_outcome(binding, ledger["reports"]):
+        raise ValueError("unreconciled ledger outcome; retry the original report/finish input first")
+    remaining = int(binding["max_reports"]) - len(ledger["reports"])
+    if remaining <= 0:
+        raise ValueError("field report ledger is full; export and purge it before recording more reports")
+    if reserve_completion and remaining == 1:
+        raise ValueError("last field report slot reserved for completion; retain unfinished work in the current handoff")
+
+def _observation_time(binding, reports=()):
+    """Compare observation times only. A change's original event time may be older."""
+    now = datetime.now(timezone.utc)
+    active = binding.get("active_workflow", {})
+    bounds = (binding.get("latest_change", {}).get("recorded_at"),
+              active.get("observed_at"), active.get("last_outcome", {}).get("recorded_at"),
+              reports[-1].get("recorded_at") if reports else None)
+    for value in bounds:
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise ValueError("invalid workflow observation time")
+        previous = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if previous.tzinfo is None or now < previous:
+            raise ValueError("observed clock moved backwards or lacks timezone; reconcile clock/source before recording")
+    return now.isoformat().replace("+00:00", "Z")
+
+def status(project, *, _ledger_maintenance=False):
     cfg = config()
     binding_path = resolve(project, cfg["binding_file"])
     if not binding_path.is_file():
@@ -412,17 +452,7 @@ def status(project):
         if not isinstance(ledger, dict) or not isinstance(ledger.get("reports"), list):
             return {"ok": False, "reason": "field-report-ledger-invalid"}
         report_count = len(ledger["reports"])
-        active = binding.get("active_workflow", {})
-        pending_outcome = bool(active) and any(
-            row.get("workflow_id") == active.get("workflow_id")
-            and row.get("sequence", 0) > active.get("last_outcome", {}).get("sequence", 0)
-            for row in ledger["reports"] if isinstance(row, dict))
-        # The public report command also accepts completed observations without
-        # an active workflow. Its ledger commit can precede the binding update.
-        pending_outcome = pending_outcome or any(
-            row.get("status") == "complete"
-            and row.get("sequence", 0) > binding.get("latest_change", {}).get("sequence", 0)
-            for row in ledger["reports"] if isinstance(row, dict))
+        pending_outcome = _pending_outcome(binding, ledger["reports"])
 
     current_state = binding.get("current_state")
     state_errors = []
@@ -442,13 +472,30 @@ def status(project):
                            and (watcher_stale or watcher.get("recovery_blocked")
                                 or watcher.get("supervisor", {}).get("status") in {"starting", "recovering", "waiting", "blocked"}
                                 or watcher_state in {"starting", "blocked", "cancelled", "stale"}))
+    # A crash in the last slot can leave a reconciled historical report
+    # needing a new review. Only verified ledger rotation can free that slot.
+    pending_review = binding.get("completion_review_pending")
+    if _ledger_maintenance and reporting and pending_review and report_count >= binding["max_reports"]:
+        # Only the reconciled event's own reviewed state may be stale here.
+        # Rotation preserves both the original reference and the pending paths.
+        latest = binding.get("latest_change", {})
+        if (state_errors and not binding.get("active_workflow")
+                and pending_review["event_id"] == latest.get("event_id")
+                and pending_review["workflow_id"] == latest.get("workflow_id")
+                and current_state.get("path") in pending_review["paths"]
+                and any(item.get("path") == current_state["path"] and item.get("sha256") == current_state.get("sha256")
+                        for item in latest.get("completion_review", {}).get("files", []))):
+            state_errors = []
+        pending_review = None
+        if git_state.get("result", {}).get("reason") == "validated-source-drift":
+            git_pending = bool(git_state.get("journal"))
     return {
-        "ok": not state_errors and not pending_outcome and not git_pending and not watcher_pending and not binding.get("completion_review_pending"),
+        "ok": not state_errors and not pending_outcome and not git_pending and not watcher_pending and not pending_review,
         **({"reason": "git-watcher-pending", "errors": ["Git observer startup is unconfirmed, blocked, or its heartbeat is stale; inspect git-watch status before claiming automatic saving"]} if watcher_pending else {}),
         **({"reason": "git-checkpoint-pending", "errors": ["Git checkpoint requires reconciliation; retry its original finish input"]} if git_pending else {}),
         **({"reason": "checkpoint-unreconciled", "errors": ["ledger commit newer than binding checkpoint; retry the original report/finish input"]} if pending_outcome else {}),
         **({"reason": "current-state-drift", "errors": state_errors} if state_errors else {}),
-        **({"reason": "completion-review-pending", "errors": ["Historical completion preserved after later source drift; begin a new workflow and review the pending paths before normal completion"]} if binding.get("completion_review_pending") and not git_state.get("journal") else {}),
+        **({"reason": "completion-review-pending", "errors": ["Historical completion preserved after later source drift; begin a new workflow and review the pending paths before normal completion"]} if pending_review and not git_state.get("journal") else {}),
         "runtime_version": index()["version"],
         "binding_runtime_version": binding.get("runtime_version"),
         "field_test_reporting": reporting,
@@ -545,9 +592,10 @@ def _event_id(epoch, payload, retained=()):
         event_id = base + ":collision-%d" % suffix
     return event_id
 def _metadata_errors(value):
+    from completion_review import MAX_REPORT_BYTES
     encoded = json.dumps(value, ensure_ascii=False)
     errors = []
-    if len(encoded.encode("utf-8")) > 65536:
+    if len(encoded.encode("utf-8")) > MAX_REPORT_BYTES:
         errors.append("field report exceeds 64 KiB metadata limit")
     sensitive_patterns = [
         r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
@@ -653,7 +701,8 @@ def _completion_payload_sha256(entry):
     return hashlib.sha256(canonical).hexdigest()
 
 def _read_report(input_path):
-    payload = json.load(sys.stdin) if input_path == "-" else load_json(input_path)
+    from project_facts import strict_json
+    payload = strict_json(sys.stdin.read().encode("utf-8")) if input_path == "-" else load_json(input_path)
     if isinstance(payload, dict) and {"start_change", "task_contract", "task_state"}.intersection(payload):
         raise ValueError("start_change/task_contract/task_state are tool-owned in outcomes; preserve the observed workflow start")
     validate_report(payload)
@@ -709,6 +758,8 @@ def _reconcile_completion(project, entry, review_recovery=None):
             return
         if len(receipts) >= int(config()["max_reports"]):
             raise ValueError("workflow checkpoint receipts full; finish or explicitly split the scoped workflow")
+        from completion_review import retain_scope
+        retain_scope(active, entry)
         receipts[key] = {"event_id": entry["event_id"], "payload_sha256": payload_sha256}
         last = active.get("last_outcome", {})
         if entry["sequence"] >= last.get("sequence", 0):
@@ -761,11 +812,12 @@ def begin_workflow(project, input_path):
     payload = load_json(input_path)
     if not isinstance(payload, dict) or not isinstance(payload.get("workflow_id"), str) or not payload["workflow_id"]:
         raise ValueError("workflow_id required")
-    if {"observed_at", "last_outcome", "outcome_receipts", "start_change", "git_start", "completion_baseline", "task_state"}.intersection(payload):
+    if WORKFLOW_STATE.intersection(payload) or {"start_change", "git_start"}.intersection(payload):
         raise ValueError("workflow observation and recovery fields are tool-owned")
     # Validate the same change contract used at completion; no separate history database.
-    change_schema = load_json(ROOT / "schemas/field-report.schema.json")["properties"]["change"]
-    errors = validate_node(payload.get("change"), change_schema) + _metadata_errors(payload)
+    properties = load_json(ROOT / "schemas/field-report.schema.json")["properties"]
+    errors = validate_node(payload.get("change"), properties["change"]) + _metadata_errors(payload)
+    errors += validate_node(payload["workflow_id"], properties["workflow_id"], "workflow_id")
     if errors:
         raise ValueError("; ".join(errors))
     ensure(project)
@@ -786,14 +838,17 @@ def begin_workflow(project, input_path):
     if active and active.get("workflow_id") != payload["workflow_id"]:
         raise ValueError("another workflow is unfinished; reconstruct it before replacing its identity")
     if active:
-        if {k: v for k, v in active.items() if k not in {"observed_at", "last_outcome", "outcome_receipts", "completion_baseline", "task_state"}} != payload:
+        if {k: v for k, v in active.items() if k not in WORKFLOW_STATE} != payload:
             raise ValueError("conflicting workflow start; preserve the original observed checkpoint")
         return {"active_workflow": active, "idempotent": True}
     if any(isinstance(value, dict) and value.get("workflow_id") == payload["workflow_id"]
            for value in [binding.get("latest_change"), binding.get("previous_change")]):
         raise ValueError("workflow identity already completed; use a new workflow_id")
+    reports = ()
     if binding.get("field_test_reporting") is True:
         ledger = load_json(resolve(project, config()["field_report_file"]))
+        _check_ledger_position(binding, ledger)
+        reports = ledger["reports"]
         if any(isinstance(value, dict) and value.get("epoch") == ledger["epoch"]
                and value.get("workflow_id") == payload["workflow_id"] for value in ledger["reports"]):
             raise ValueError("workflow identity already recorded in this epoch; use a new workflow_id")
@@ -811,7 +866,7 @@ def begin_workflow(project, input_path):
     if "current_state" in payload:
         _verify_current_state(project, payload["current_state"])
         binding["current_state"] = payload["current_state"]
-    payload["observed_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    payload["observed_at"] = _observation_time(binding, reports)
     payload["task_state"] = task_state
     errors = _metadata_errors(payload)
     if errors:
@@ -844,24 +899,18 @@ def begin_workflow(project, input_path):
 
 @serialized
 def record_report(project, input_path):
-    if ensure(project)["field_test_reporting"] is not True:
+    ensured = ensure(project)
+    if ensured["field_test_reporting"] is not True:
         raise ValueError("field-test reporting is disabled for this project; opt in during install")
     payload = _read_report(input_path)
-    binding = load_json(resolve(project, config()["binding_file"]))
+    binding = load_json(ensured["binding"])
     if payload["status"] == "complete" and binding.get("git_checkpoint", {}).get("enabled"):
-        return finish_workflow(project, input_path)
-    return _record_report_payload(project, payload)
+        return _finish_reviewed_payload(project, payload, ensured, binding)
+    return _publish_outcome(project, payload, ensured, binding, require_active=False)
 
-def _record_report_payload(project, payload, require_active=False):
-    ensured = ensure(project)
-    binding = load_json(resolve(project, config()["binding_file"]))
-    if binding.get("field_test_reporting") is not True:
-        raise ValueError("field-test reporting is disabled for this project; opt in during install")
-    cfg = config()
-    report_path = resolve(project, cfg["field_report_file"])
-    ledger = load_json(report_path)
-    binding = load_json(resolve(project, cfg["binding_file"]))
-    active = binding.get("active_workflow")
+
+def _retry_report(project, payload, binding, ledger):
+    """Reconcile an exact durable retry before permitting new work."""
     for previous in ledger["reports"]:
         if _same_report_identity(previous, payload, ledger["epoch"]):
             if _completion_payload_sha256(previous) != _completion_payload_sha256(payload):
@@ -882,67 +931,112 @@ def _record_report_payload(project, payload, require_active=False):
                             "idempotent": True, "completed": False, "completion_review_pending": pending}
             _reconcile_completion(project, previous)
             result = {"sequence": previous["sequence"], "report_count": len(ledger["reports"]), "idempotent": True, "event_id": previous["event_id"]}
-            pending = load_json(resolve(project, cfg["binding_file"])).get("completion_review_pending")
+            pending = load_json(resolve(project, config()["binding_file"])).get("completion_review_pending")
             return dict(result, completed=False, completion_review_pending=pending) if pending else result
-    if require_active:
-        previous = _checkpoint_retry(binding, payload)
-        if previous:
-            return {"sequence": previous["sequence"], "event_id": previous["event_id"], "idempotent": True, "field_test_reporting": True}
-    previous = (active or {}).get("outcome_receipts", {}).get(_receipt_key(payload))
+    return None
+
+
+def _publish_outcome(project, payload, ensured, binding, *, require_active):
+    """Use one validation and publication order for both reporting modes."""
+    active = binding.get("active_workflow")
+    latest = binding.get("latest_change", {})
+    reporting = ensured["field_test_reporting"]
+    ledger = load_json(ensured["field_reports"]) if reporting else None
+    if reporting:
+        retry = _retry_report(project, payload, binding, ledger)
+        if retry is not None:
+            return retry
+    # The ledger can be empty after opt-in or rotation. Both entry points
+    # must honor the same retained identities and their exact payloads.
+    previous = _checkpoint_retry(binding, payload)
     if previous:
-        if previous["payload_sha256"] != _completion_payload_sha256(payload):
-            raise ValueError("conflicting retry for workflow report identity")
-        return {"event_id": previous["event_id"], "idempotent": True, "field_test_reporting": True}
+        return {"sequence": previous["sequence"], "event_id": previous["event_id"],
+                "idempotent": True, "field_test_reporting": reporting}
+
+    if not active and binding.get("completion_review_pending"):
+        raise ValueError("pending completion review requires a new tracked workflow")
     if active:
         _check_workflow_change(active, payload)
-        if payload["status"] != "complete" and len(active.get("outcome_receipts", {})) >= int(cfg["max_reports"]):
+        receipts = active.get("outcome_receipts", {})
+        previous = receipts.get(_receipt_key(payload))
+        if previous:
+            if previous["payload_sha256"] != _completion_payload_sha256(payload):
+                raise ValueError("conflicting retry for workflow report identity")
+            if reporting:
+                return {"event_id": previous["event_id"], "idempotent": True, "field_test_reporting": True}
+            return {"status": payload["status"], "completed": False, "idempotent": True,
+                    "active_workflow": active, "field_test_reporting": False}
+        if payload["status"] != "complete" and len(receipts) >= int(config()["max_reports"]):
             raise ValueError("workflow checkpoint receipts full; finish or explicitly split the scoped workflow")
     elif require_active or "checkpoint_id" in payload:
         raise ValueError("completion does not match an active workflow")
-    if payload.get("current_state", binding.get("current_state")) is not None:
-        _verify_current_state(project, payload.get("current_state", binding.get("current_state")))
-    parent = binding.get("latest_change", {}).get("event_id")
-    if parent and payload["change"].get("parent_event_id") != parent:
+
+    unfinished = bool(active) and payload["status"] != "complete"
+    if reporting:
+        _check_ledger_position(binding, ledger, reserve_completion=unfinished)
+    if latest.get("event_id") and payload["change"].get("parent_event_id") != latest["event_id"]:
         raise ValueError("completion must reference the latest completed event")
-    if len(ledger["reports"]) >= int(cfg["max_reports"]):
-        raise ValueError("field report ledger is full; export and purge it before recording more reports")
-    from task_lifecycle import evaluate
-    task_state = evaluate(project_root(project), payload, active)
-    event_id = _event_id(ledger["epoch"], payload, ledger["reports"] + [
-        binding.get("latest_change"), binding.get("previous_change")])
-    entry = dict(payload)
+    current = payload.get("current_state", binding.get("current_state"))
+    if current is not None:
+        _verify_current_state(project, current)
+
+    from task_lifecycle import evaluate, verify_evidence
+    from completion_review import verify_completion
+    root = project_root(project)
+    task_state = evaluate(root, payload, active)
+    reports = ledger["reports"] if reporting else []
+    epoch = ledger["epoch"] if reporting else latest.get("epoch", 0)
+    prior = max(latest.get("sequence", 0), (active or {}).get("last_outcome", {}).get("sequence", 0))
+    if (reporting and ledger["next_sequence"] <= prior) or epoch < latest.get("epoch", 0):
+        raise ValueError("ledger sequence/epoch moved backwards; reconcile preserved project state before finishing")
+    # Archiving a blocked workflow can leave a newer state reference than
+    # either retained completion. Never reuse that observation's sequence.
+    sequence = max(ledger["next_sequence"] if reporting else prior + 1,
+                   binding.get("current_state_sequence", 0) + 1)
+    event_id = _event_id(epoch, payload, reports + [latest, binding.get("previous_change")])
+    entry = dict(payload, schema_version=1, sequence=sequence, epoch=epoch, event_id=event_id,
+                 recorded_at=_observation_time(binding, reports), runtime_version=index()["version"])
     if active:
         entry["start_change"] = active["change"]
         if task_state is not None:
             entry["task_contract"] = active["task_contract"]
             entry["task_state"] = task_state
-    entry["schema_version"] = 1
-    entry["sequence"] = ledger["next_sequence"]
-    entry["epoch"] = ledger["epoch"]
-    entry["event_id"] = event_id
-    ledger["next_sequence"] += 1
-    entry["recorded_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    previous_time = next((x.get("recorded_at") for x in reversed(ledger["reports"]) if isinstance(x, dict) and x.get("recorded_at")), None)
-    if previous_time and datetime.fromisoformat(entry["recorded_at"].replace("Z", "+00:00")) < datetime.fromisoformat(previous_time.replace("Z", "+00:00")):
-        raise ValueError("observed clock moved backwards; reconcile clock/source before recording")
-    entry["runtime_version"] = index()["version"]
     validate_report(entry)
-    from completion_review import verify_completion
-    verify_completion(project_root(project), entry, binding)
+    if payload["status"] != "complete":
+        # Budget against the complete serialized entry, including the start
+        # facts and current plan, before either durable write.
+        from completion_review import retain_scope
+        pending = binding.get("completion_review_pending", {}).get("paths", [])
+        retain_scope(dict(active or {}), entry, root, pending)
+    verify_completion(root, entry, binding)
     if task_state is not None:
-        from task_lifecycle import verify_evidence
-        verify_evidence(project_root(project), entry)
-    ledger["runtime_version"] = index()["version"]
-    ledger["reports"].append(entry)
-    write_json_atomic(report_path, ledger)
+        verify_evidence(root, entry)
+    if reporting:
+        ledger["next_sequence"] = sequence + 1
+        ledger["runtime_version"] = entry["runtime_version"]
+        reports.append(entry)
+        write_json_atomic(Path(ensured["field_reports"]), ledger)
     _reconcile_completion(project, entry)
-    return {"sequence": entry["sequence"], "report_count": len(ledger["reports"]), "path": str(report_path), "binding": ensured["binding"]}
+    if reporting:
+        return {"sequence": sequence, "report_count": len(reports),
+                "path": ensured["field_reports"], "binding": ensured["binding"]}
+    if unfinished:
+        return {"status": payload["status"], "completed": False, "field_test_reporting": False,
+                "active_workflow": load_json(ensured["binding"])["active_workflow"]}
+    return {"sequence": sequence, "event_id": event_id, "field_test_reporting": False, "binding": ensured["binding"]}
+
 
 @serialized
 def finish_workflow(project, input_path):
     payload = _read_report(input_path)
-    result = _finish_workflow_payload(project, payload)
-    binding_path = resolve(project, config()["binding_file"])
+    ensured = ensure(project)
+    return _finish_reviewed_payload(project, payload, ensured, load_json(ensured["binding"]))
+
+
+def _finish_reviewed_payload(project, payload, ensured, binding):
+    """Use the same decoded input for publication and the Git checkpoint."""
+    result = _publish_outcome(project, payload, ensured, binding, require_active=True)
+    binding_path = Path(ensured["binding"])
     binding = load_json(binding_path)
     if binding.get("completion_review_pending"):
         return dict(result, completed=False, completion_review_pending=binding["completion_review_pending"])
@@ -981,74 +1075,9 @@ def finish_workflow(project, input_path):
                     completion_review_pending=binding["completion_review_pending"])
     return dict(result, git_checkpoint=git_result)
 
-def _finish_workflow_payload(project, payload):
-    ensured = ensure(project)
-    cfg = config()
-    binding_path = resolve(project, cfg["binding_file"])
-    binding = load_json(binding_path)
-    if binding.get("field_test_reporting") is True:
-        return _record_report_payload(project, payload, require_active=True)
-    active = binding.get("active_workflow")
-    latest = binding.get("latest_change", {})
-    if not isinstance(latest, dict):
-        raise ValueError("latest completion state is invalid; reconcile preserved project state before finishing")
-    workflow_id = payload["workflow_id"]
-    event_id = _event_id(latest.get("epoch", 0), payload, [latest, binding.get("previous_change")])
-    payload_sha256 = _completion_payload_sha256(payload)
-
-    previous = _checkpoint_retry(binding, payload)
-    if previous:
-        return {"sequence": previous["sequence"], "event_id": previous["event_id"], "idempotent": True, "field_test_reporting": False}
-    if not isinstance(active, dict) or active.get("workflow_id") != workflow_id:
-        raise ValueError("completion does not match an active workflow")
-    _check_workflow_change(active, payload)
-    previous = active.get("outcome_receipts", {}).get(_receipt_key(payload))
-    if previous:
-        if previous["payload_sha256"] != payload_sha256:
-            raise ValueError("conflicting retry for workflow report identity")
-        return {"status": payload["status"], "completed": False, "idempotent": True, "active_workflow": active, "field_test_reporting": False}
-    parent = latest.get("event_id") if isinstance(latest, dict) else None
-    if parent and payload["change"].get("parent_event_id") != parent:
-        raise ValueError("completion must reference the latest completed event")
-    if payload.get("current_state", binding.get("current_state")) is not None:
-        _verify_current_state(project, payload.get("current_state", binding.get("current_state")))
-    from task_lifecycle import evaluate
-    task_state = evaluate(project_root(project), payload, active)
-    sequences = [latest.get("sequence", 0), active.get("last_outcome", {}).get("sequence", 0)]
-    if any(type(n) is not int or n < 0 for n in sequences):
-        raise ValueError("latest completion sequence/epoch is invalid; reconcile preserved project state before finishing")
-    sequence = max(sequences) + 1
-    epoch = latest.get("epoch", 0) if isinstance(latest, dict) else 0
-    if type(sequence) is not int or sequence < 1 or type(epoch) is not int or epoch < 0:
-        raise ValueError("latest completion sequence/epoch is invalid; reconcile preserved project state before finishing")
-    entry = dict(payload)
-    entry["start_change"] = active["change"]
-    if task_state is not None:
-        entry["task_contract"] = active["task_contract"]
-        entry["task_state"] = task_state
-    entry["schema_version"] = 1
-    entry["sequence"] = sequence
-    entry["epoch"] = epoch
-    entry["event_id"] = event_id
-    entry["recorded_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    previous_time = active.get("last_outcome", {}).get("recorded_at") or latest.get("recorded_at")
-    if previous_time and datetime.fromisoformat(entry["recorded_at"].replace("Z", "+00:00")) < datetime.fromisoformat(previous_time.replace("Z", "+00:00")):
-        raise ValueError("observed clock moved backwards; reconcile clock/source before finishing")
-    entry["runtime_version"] = index()["version"]
-    validate_report(entry)
-    from completion_review import verify_completion
-    verify_completion(project_root(project), entry, binding)
-    if task_state is not None:
-        from task_lifecycle import verify_evidence
-        verify_evidence(project_root(project), entry)
-    _reconcile_completion(project, entry)
-    if payload["status"] != "complete":
-        return {"status": payload["status"], "completed": False, "active_workflow": load_json(binding_path)["active_workflow"], "field_test_reporting": False}
-    return {"sequence": sequence, "event_id": event_id, "field_test_reporting": False, "binding": ensured["binding"]}
-
 @serialized
 def export_reports(project, output):
-    state = status(project)
+    state = status(project, _ledger_maintenance=True)
     if not state.get("ok"):
         raise ValueError("cannot export: project binding is not healthy")
     if state.get("field_test_reporting") is not True:
@@ -1081,7 +1110,7 @@ def purge_reports(project, yes):
     report_path = resolve(project, cfg["field_report_file"])
     binding_path = resolve(project, cfg["binding_file"])
     if binding_path.is_file():
-        state = status(project)
+        state = status(project, _ledger_maintenance=True)
         if not state.get("ok"):
             raise ValueError("cannot purge: project binding is not healthy")
         reporting = state.get("field_test_reporting") is True
@@ -1096,7 +1125,9 @@ def purge_reports(project, yes):
     ledger["next_sequence"] = old.get("next_sequence", max([x.get("sequence", 0) for x in old.get("reports", [])] or [0]) + 1)
     ledger["epoch"] = old.get("epoch", 0) + 1
     binding = load_json(resolve(project, cfg["binding_file"]))
-    if binding.get("active_workflow"):
+    # Older runtimes allowed a partial checkpoint to consume the last
+    # slot. Keep its binding and receipt identities across this rotation.
+    if binding.get("active_workflow") and len(old["reports"]) < binding["max_reports"]:
         raise ValueError("cannot rotate reporting epoch while a workflow is unfinished")
     if old.get("reports"):
         receipt = binding.get("export_receipt", {})

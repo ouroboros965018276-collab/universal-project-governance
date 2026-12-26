@@ -283,6 +283,9 @@ class TaskLifecycleTests(unittest.TestCase):
         active = tool.status(self.root)["active_workflow"]
         self.assertEqual(active["task_state"]["revision"], "p2")
         self.assertEqual(active["task_contract"], start["task_contract"])
+        replay = self.payload(start)
+        replay["task_progress"]["replan"] = dict(from_revision="p2", reason="reuse stale plan name", units=units)
+        self.reject_without_write(replay, "retired revision")
         completed = self.payload(start)
         completed["task_progress"]["revision"] = "p2"
         self.finish(completed)

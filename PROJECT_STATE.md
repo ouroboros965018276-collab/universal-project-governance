@@ -1,17 +1,15 @@
 # 当前项目状态
 
-当前候选：**3.0.0-rc.20.10 — Governed Task Lifecycle**。版本来自[规范模型](governance-src/model/governance-model.json)，包由编译器生成；[模块导航](MODULE_MAP.md)定位规范、契约、消费者和测试。
+当前候选为 **3.0.0-rc.21 — Review Across Stages**。日期和上次变更原因见[变更记录](CHANGELOG.md)。源码版本取自[规范模型](governance-src/model/governance-model.json)，编译产物由[生成清单](universal-project-governance/integrity/manifest.json)标识。维护入口、消费者和回归定位见[模块导航](MODULE_MAP.md)。
 
-本次修改为 **2026-10-24（Asia/Shanghai），RC20.10**：按用户追加要求，将 pstack 的开展和进行流程进一步融合到 UPG。所有维护任务按比例明确结果、范围、验收、事实与关键未知；非平凡工作按风险、依赖和写入所有权组织可验证单元。新跟踪开始需要有界 task_contract，阶段结果用现有生命周期中的 task_progress 约束依赖、当前证据、下一行动和显式重规划。原始目标、范围、验收与开始事实保留，旧活动和历史不补造计划。大批重复工作先用首个真实单元检验说明和配方，委派结果、覆盖与晚到产物按来源对账，不增加调度器或账本。
+## 使用与交接
 
-当前状态引用贯通开始与结果，并保护其引用的工程记录、交接或反馈免被 compact 清理。工程记录、交接和 field report 各用既有契约并校验，不能以另一种记录的字段代替。本次仍沿用 RC20.9 最终字节审查/审计门禁，不能以过程字段或哈希代替真实执行和语义审查。
+任务从[接单和阶段推进](docs/task-lifecycle.md)进入，修改后按[完成审查](docs/completion-review.md)核对所有已知触及路径。报告开启和关闭使用同一判断。若发布中断，先以原输入重试，对账后再继续。恢复时以实际工作树、绑定和当前证据为准。时间、来源和验证范围不能从版本号推断。
 
-具体输入、兼容和证据边界见[任务生命周期](docs/task-lifecycle.md)、[完成审查](docs/completion-review.md)与[当前审计](audits/rc20-pstack-workflow.audit.json)。源码 CI、GitHub 合入、本机字节、官方发现、当前 actor 读取和已安装脚本行为只按实际完成的验收登记；最终交付依据仍统一在[工单 #36](https://github.com/ouroboros965018276-collab/universal-project-governance/issues/36)。
+[当前审计](audits/completion-workflow.audit.json)记录工程适配和验证边界。[工单 #36](https://github.com/ouroboros965018276-collab/universal-project-governance/issues/36)记录交付与遗留条件，实际合入和 CI 以 GitHub 对应修订为准。本机安装、宿主发现和实际执行需要各自的收据。
 
-上一次为 **2026-10-24，RC20.9**：固定 cursor/plugins pstack 0.15.30 来源并逐项处置适用能力；引入每次修改正常完成前的审查/审计及新跟踪完成的当前字节门禁。接受修订为 `ff6d82fc548d0d05e6f1e1f47c4a0ee04ab04f9a`，源码/主分支 CI 各11/11，本地1567测试OK（8项平台/能力跳过），23安装文件与对应版本一致，官方发现和已安装脚本行为分别通过。此前工程通过不能代替 RC20.10 的当前验收，旧版本与原 OCR 报告处置保留在 Git 历史和原审计中。
+## 仍需独立证据的事项
 
-原全项目工作流仍保留两个外部边界：五个旧 C 盘 UPG 临时目录上次原生探测拒绝访问，内容与大小未知；官方 Yggdrasil project-execution 网关上次请求及一次重试均在派发前超时，业务状态未核实。本次不因升级重复探测、不修改 ACL、不切换数据库，不宣称全盘零残留。可访问的维护范围按本次影响另行验证，外部未完成事实继续交接。
-
-本次新增付费模型实测 **0**；不增加系统自启、宿主全局配置或会话外常驻，不为状态变化反复提交。保留16条基础 policy、8条热路径不变量、风险/报告路由、报告默认关闭、现有项目选择与资格标准。过程约束只在本次任务生命周期所需层实施。
-
-正式资格仍为 **UNASSESSED**，locked **NOT_RUN**，跨 Agent 质量/token/总耗时净收益 **NOT_ESTABLISHED**，尚非 Stable。工程、状态一致性和安装回归都不能证明模型收益、任意宿主安全或全部动态行为。
+- 五个旧 C 盘 UPG 临时目录的访问仍受限，内容和大小未知。需经原生入口获得合法访问后再核对归属与可清理性。未更改权限。
+- Yggdrasil 项目执行网关上次未完成派发，仍缺业务回执。官方连接恢复后先查原状态，不能重放不确定的写入。归档的全项目工作流与历史失败证据保留。
+- 正式资格 **UNASSESSED**，locked **NOT_RUN**，跨 Agent 质量、token 与总耗时净收益 **NOT_ESTABLISHED**。工程回归和安装验证只覆盖已运行的路径。未新增付费实测、系统自启、宿主全局配置或会话外常驻。
