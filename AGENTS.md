@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Current candidate: **3.0.0-rc.20.11 — Governed Task Lifecycle**.
+Current candidate: **3.0.0-rc.21 — Review Across Stages**.
 
 ## First modifying activation
 

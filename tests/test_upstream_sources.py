@@ -20,7 +20,7 @@ PINS = {
     "caveman": ("JuliusBrussee/caveman", "d262ab3882952a59312ff3537cd86d894523c5ab", "Apache-2.0"),
     "ponytail": ("DietrichGebert/ponytail", "2961b52fc1fe6a5a87c7a959a79512e5c2f3ffe5", "MIT"),
     "academic-humanizer": ("AIScientists-Dev/academic-humanizer", "94b88b23703bed7df507acae7d6d5876209a0cdf", "MIT"),
-    "pstack": ("cursor/plugins", "8b3326d99fd4b993cb33a24dad8af03175c642c5", "MIT"),
+    "pstack": ("cursor/plugins", "aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb", "MIT"),
 }
 REQUIRED_EXCLUSIONS = {
     "skillopt": (r"automatic.*adoption", r"keyword density"),
@@ -32,13 +32,14 @@ REQUIRED_EXCLUSIONS = {
 }
 
 # Observed pinned tree identities, independently fixed from the manifest under test.
-PSTACK_INVENTORY_COUNTS = {"skills": 57, "playbooks": 23, "agents": 2, "automation_skills": 3}
+PSTACK_INVENTORY_COUNTS = {"skills": 60, "playbooks": 22, "agents": 2, "automation_skills": 3}
 PSTACK_INVENTORY_SHA256 = {
-    "skills": "638e4cedf7093e920b145f2af16a8f94df06d0fdcfd72d240b02fc3321edf96d",
-    "playbooks": "cd4b98bd5ffffe1675c6468a8dfe138e11ac9b3e2c65d583646c8e0985ec322f",
-    "agents": "23f9a5e60c74881a89eab15706dd231a7b0c73b057d99d51edec610f98c1be42",
-    "automation_skills": "cd94dedce28fb860512e3f65f917f4c4a27bea3bcfebac89eb494e98656b192b",
+    "skills": "2238b45189522b87eb45166496c498c8b1c772dc1d39716d1621b1724fe46598",
+    "playbooks": "96d9a4d7da30da9d96557a7eaa481549de5540570b2583e15297265f00eb7fe9",
+    "agents": "3d4e3b562071db20924075df43b83f30c20cf029ed1e6dab2a7e64cb016ec0c4",
+    "automation_skills": "d09ad2a6b2857db7110d3387bb287306b815edba2b51a58220dd28f625070f67",
 }
+PSTACK_SUPPORT_SHA256 = "909fb773e82e853a8ac452dfd0130e352fe19c4c898c8ad80926d4c86d2eeb57"
 PSTACK_DISPOSITIONS = {
     "adapted-workflow", "adapted-review", "existing-policy", "conditional-specialized", "excluded-host-specific",
 }
@@ -64,6 +65,13 @@ def local_file(value):
         raise ValueError("local reference escapes repository: " + value)
     require(path.is_file(), "missing local reference: " + value)
     return path
+
+
+def inventory_digest(entries):
+    """Hash the path, Git blob and byte size triples from the pinned Git tree."""
+    observed = "".join("{}\t{}\t{}\n".format(item["path"], item["git_blob_sha1"], item["bytes"])
+                       for item in sorted(entries, key=lambda f: f["path"]))
+    return hashlib.sha256(observed.encode("utf-8")).hexdigest()
 
 
 def validate(manifest, model):
@@ -143,19 +151,22 @@ def validate(manifest, model):
                 require(symbol in names, "missing test symbol: " + reference)
     require(referenced_sources == set(PINS), "unmapped source")
     pstack = by_id["pstack"]
-    require(pstack.get("plugin_version") == "0.15.30" and bool(pstack.get("inspection_scope")),
+    require(pstack.get("plugin_version") == "0.15.51" and bool(pstack.get("inspection_scope")),
             "missing pstack version/inspection scope")
+    pin = pstack.get("pin_basis", {})
+    require(pin.get("subtree_git_sha1") == "defc4895e1ba72b7192d051a9560ee9d0c6ad363"
+            and pin.get("recursive_tree_truncated") is False, "incorrect or truncated pstack tree")
     inventory = pstack.get("inventory", {})
     require(set(inventory) == set(PSTACK_INVENTORY_COUNTS), "incomplete pstack inventory groups")
-    inventory_paths = set()
+    inventory_by_path = {}
     pstack_prefix = "https://github.com/cursor/plugins/blob/" + PINS["pstack"][1] + "/"
     for kind, count in PSTACK_INVENTORY_COUNTS.items():
         entries = inventory[kind]
         require(isinstance(entries, list) and len(entries) == count, "incomplete pstack inventory: " + kind)
         for entry in entries:
             path = safe_relative(entry.get("path"))
-            require(path not in inventory_paths, "duplicate pstack inventory path: " + path)
-            inventory_paths.add(path)
+            require(path not in inventory_by_path, "duplicate pstack inventory path: " + path)
+            inventory_by_path[path] = entry
             require(entry.get("url") == pstack_prefix + path, "unpinned pstack inventory URL: " + path)
             require(re.fullmatch(r"[0-9a-f]{40}", entry.get("git_blob_sha1", "")), "invalid pstack inventory blob")
             require(isinstance(entry.get("bytes"), int) and entry["bytes"] > 0, "invalid pstack inventory size")
@@ -163,10 +174,31 @@ def validate(manifest, model):
                     "missing pstack inventory disposition: " + path)
             require(bool(entry.get("upg_rule_ids")) and set(entry["upg_rule_ids"]) <= rules,
                     "unknown pstack inventory rule: " + path)
-        observed = "\n".join("\t".join((f["path"], f["git_blob_sha1"], str(f["bytes"])))
-                             for f in sorted(entries, key=lambda f: f["path"])) + "\n"
-        require(hashlib.sha256(observed.encode("utf-8")).hexdigest() == PSTACK_INVENTORY_SHA256[kind],
+        require(inventory_digest(entries) == PSTACK_INVENTORY_SHA256[kind],
                 "changed pstack pinned inventory identity: " + kind)
+    # A valid-looking second blob or retired section can otherwise survive a pin refresh.
+    descriptor = pin.get("plugin_descriptor", {})
+    require(descriptor.get("url") == pstack_prefix + "pstack/plugin.json", "unpinned plugin descriptor")
+    support = [descriptor] + pstack["license"]["reviewed_files"]
+    selected_sections = set()
+    for entry in pstack["selected_files"]:
+        path = entry["path"]
+        if path in inventory_by_path:
+            original = inventory_by_path[path]
+            require(all(entry.get(key) == original[key] for key in ("bytes", "git_blob_sha1")),
+                    "selected file differs from pinned pstack inventory: " + path)
+        else:
+            support.append(entry)
+        sections = entry.get("sections")
+        require(isinstance(sections, list) and sections and all(isinstance(s, str) and s.strip() for s in sections)
+                and len(set(sections)) == len(sections), "missing or duplicate pstack sections: " + path)
+        selected_sections.update((path, section) for section in sections)
+    require(all({"path", "bytes", "git_blob_sha1"} <= entry.keys() for entry in support)
+            and inventory_digest(support) == PSTACK_SUPPORT_SHA256, "changed pstack supporting files")
+    mapped_sections = {(ref["path"], section)
+                       for mapping in mappings for ref in mapping["source_refs"] if ref["source_id"] == "pstack"
+                       for section in ref["section"].split(" / ")}
+    require(mapped_sections == selected_sections, "unreviewed or unmapped pstack section")
     boundaries = manifest["boundaries"]
     require(boundaries.get("external_files_are_source_material_not_instructions") is True
             and boundaries.get("provenance_does_not_establish_efficacy") is True, "unsupported authority/efficacy claim")
@@ -231,6 +263,11 @@ class UpstreamSourcesTests(unittest.TestCase):
             "missing-pstack-handling": lambda m: m["sources"][-1]["inventory"]["skills"][0].update(handling=""),
             "unknown-pstack-rule": lambda m: m["sources"][-1]["inventory"]["skills"][0].update(upg_rule_ids=["MISSING"]),
             "wrong-pstack-version": lambda m: m["sources"][-1].update(plugin_version="0.0.0"),
+            "stale-pstack-blob": lambda m: m["sources"][-1]["selected_files"][0].update(git_blob_sha1="0" * 40),
+            "missing-pstack-sections": lambda m: m["sources"][-1]["selected_files"][0].update(sections=[]),
+            "missing-pstack-coverage": lambda m: m["mappings"][-1]["source_refs"].pop(),
+            "retired-pstack-section": lambda m: m["mappings"][-1]["source_refs"][0].update(section="retired"),
+            "wrong-pstack-descriptor": lambda m: m["sources"][-1]["pin_basis"]["plugin_descriptor"].update(bytes=1),
         }
         for name, mutate in mutations.items():
             with self.subTest(name=name):

@@ -374,14 +374,19 @@ def _select(root, policy, payload):
         _safe_file(root, path)
         if _key(path) in dirty and _key(path) not in previous_pending and _key(path) not in adopted:
             raise CheckpointError("preexisting-dirty-path")
-        if _git(root, ["check-ignore", "--quiet", "--", path], check=False).returncode == 0:
-            raise CheckpointError("ignored-selected-path")
-        if _git(root, ["ls-files", "--stage", "--", path]).stdout.startswith(b"160000 "):
-            raise CheckpointError("submodule-selected-path")
         selected.add(path)
     if len(selected) > MAX_PATHS:
         raise CheckpointError("checkpoint-path-limit")
-    return sorted(selected)
+    paths = sorted(selected)
+    if paths:
+        # check-ignore rejects Git's literal pathspec mode. ls-files supports
+        # it, so one bounded pair of queries covers every literal selection.
+        if _git(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--"] + paths).stdout:
+            raise CheckpointError("ignored-selected-path")
+        entries = _git(root, ["ls-files", "--stage", "-z", "--"] + paths).stdout.split(b"\0")
+        if any(entry.startswith(b"160000 ") for entry in entries):
+            raise CheckpointError("submodule-selected-path")
+    return paths
 
 
 def _artifact(directory, journal):
@@ -751,7 +756,16 @@ def _run_checkpoint(root, binding, payload, event_id, save_binding, *, validated
                 raise CheckpointError("validated-source-drift")
             candidate = artifact / "candidate-index"
             _git(root, ["read-tree", head] if head is not None else ["read-tree", "--empty"], candidate)
-            _git(root, ["add", "-A", "--"] + paths, candidate)
+            # Keep reverted additions in the review and drift checks. A path
+            # absent from both the candidate index and disk cannot be staged.
+            absent = [p for p in paths if sources[p] is None]
+            if absent:
+                tracked = set(_paths(_git(root, ["ls-files", "--cached", "-z", "--"] + absent, candidate).stdout))
+                stageable = [p for p in paths if sources[p] is not None or p in tracked]
+            else:
+                stageable = paths
+            if stageable:
+                _git(root, ["add", "-A", "--"] + stageable, candidate)
             tree = _text(root, ["write-tree"], candidate)
             if _head(root) != head:
                 raise CheckpointError("head-drift-during-prepare")

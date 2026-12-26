@@ -14,21 +14,9 @@ from datetime import datetime
 
 
 def load(path: Path):
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result: raise ValueError("duplicate JSON key")
-            result[key] = value
-        return result
-    def constant(value): raise ValueError("nonfinite JSON constant: " + value)
-    def finite(value):
-        number = float(value)
-        if not math.isfinite(number): raise ValueError("nonfinite JSON number")
-        return number
-    try:
-        return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=pairs, parse_constant=constant, parse_float=finite)
-    except RecursionError as error:
-        raise ValueError("JSON nesting exceeds bounded parser depth") from error
+    """Share the runtime reader for duplicate keys, numeric limits and UTF-8 BOM."""
+    from project_facts import strict_json
+    return strict_json(path.read_bytes())
 
 
 def schema_root() -> Path:

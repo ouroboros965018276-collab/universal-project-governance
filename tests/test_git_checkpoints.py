@@ -227,6 +227,8 @@ class GitCheckpointTests(unittest.TestCase):
             with self.subTest(path=path):
                 result = self.checkpoint((path,), event="excluded-" + path)
                 self.assertIn(result["status"], {"blocked", "unchanged"}, result)
+                if path == "ignored/cache.txt":
+                    self.assertEqual(result["reason"], "ignored-selected-path")
                 self.assertEqual(self.head(), before)
                 self.assertEqual(self.git("ls-files", "--", path), b"")
 

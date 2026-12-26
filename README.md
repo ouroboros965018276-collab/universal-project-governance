@@ -1,6 +1,6 @@
 # 通用项目治理 UPG
 
-当前候选：**3.0.0-rc.20.11 — Governed Task Lifecycle**。版本以[生成清单](universal-project-governance/VERSION.md)为准，发布、安装和验证状态见[项目状态](PROJECT_STATE.md)。
+当前候选：**3.0.0-rc.21 — Review Across Stages**。版本以[生成清单](universal-project-governance/VERSION.md)为准，发布、安装和验证状态见[项目状态](PROJECT_STATE.md)。
 
 UPG 帮助不同 Agent 和工程师持续维护同一个项目：依据当前事实定位任务，在正确层次完成关联改动，处理受影响的重复实现、过时内容和技术债，留下可验证、可继续接手的状态。软件、数据、研究、内容、设计和混合项目使用同一治理内核；具体工具能力须由宿主实际验收。
 
@@ -30,7 +30,7 @@ python upg.py status --project /path/to/project
 
 开展任务时先明确结果、范围、可观察验收与关键未知；复杂任务按有依赖的可验证单元推进。新跟踪任务以 task_contract 开始，阶段结果通过 task_progress 校验前置、当前证据与下一行动；发现新事实时有依据地重规划，原始目标与验收保留。输入、旧工作流兼容与无 helper 边界见[任务生命周期](docs/task-lifecycle.md)。小改动可以只有一个单元，不新增计划审批或任务账本。
 
-每次修改正常结束前都会审查受影响部分，并审计验证、重复实现、过时文档与残留。pstack 中适用的调查、设计、行为验证、评审和清理能力已归入现有规范与任务路由；新工作流的完成门禁核对最终文件身份，缺少或过期的审查证据不能登记完成。输入与证据边界见[完成审查](docs/completion-review.md)，完整选择依据见[来源映射](third_party/upstream-sources.json)。
+每次修改正常结束前都会审查受影响部分，并审计验证、重复实现、过时文档与残留。pstack 中适用的调查、设计、行为验证、评审和清理能力已归入现有规范与任务路由；跟踪工作流可用 `scripts/completion_review.py <root> --workflow <id>` 汇总跨阶段路径和当前文件身份。完成入口拒绝遗漏、过期证据和相互矛盾的结论。输入与证据边界见[完成审查](docs/completion-review.md)，完整选择依据见[来源映射](third_party/upstream-sources.json)。
 
 需要自动保存 Git 阶段时，显式配置允许提交的范围。启用后，已有工作流的 `begin` 记录基线，`finish` 自动识别有效改动、按阶段提交并去重；普通未完成阶段默认间隔 300 秒，完成或显式交接/风险边界时收束待提交改动。无变化、声明的状态文件和开始前已有改动不会触发自动提交。配置、失败恢复与能力边界见 [Git 检查点](docs/git-checkpoints.md)。
 
@@ -64,6 +64,6 @@ python upg.py remove --project /path/to/project --agent codex --yes
 
 ## 有效性边界
 
-当前版本是候选，**不是 Stable**。工程测试、安装通过、短文或较小 diff 都不证明真实净收益。[当前审计](audits/rc20-pstack-workflow.audit.json)记录本次适配与工程验证；它不能代替独立模型比较。此前 OCR 报告处置保留在[原审计](audits/rc20-ocr-report.audit.json)，不改写成新版本成功。
+当前版本是候选，**不是 Stable**。工程测试、安装通过、短文或较小 diff 都不证明真实净收益。[当前审计](audits/completion-workflow.audit.json)记录本次适配与工程验证；它不能代替独立模型比较。此前 OCR 报告处置保留在[原审计](audits/rc20-ocr-report.audit.json)，不改写成新版本成功。
 
 正式资格与锁定试验状态统一见[项目状态](PROJECT_STATE.md)。实际模型、工具、任务质量、清理、安全和交接收益必须在相同条件下比较，并计入 token、耗时、工具输出、重试及后续维护成本；严重失败不能用其他高分抵消。本次升级不增加付费实测。

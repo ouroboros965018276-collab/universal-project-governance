@@ -33,7 +33,7 @@ def main():
         "README.md", "CHANGELOG.md", "PUBLISHING.md", "PROJECT_STATE.md",
         "MODULE_MAP.md", "DECISIONS.md", "AGENTS.md", "SECURITY.md",
         "audits/rc20-ocr-report.audit.json",
-        "audits/rc20-pstack-workflow.audit.json",
+        "audits/completion-workflow.audit.json",
         "governance-src/model/governance-model.json",
         "governance-src/schemas/field-report.schema.json",
         "governance-src/runtime-scripts/project_tool.py",

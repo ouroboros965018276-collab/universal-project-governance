@@ -1,5 +1,6 @@
 """Completion outcome regressions; synthetic engineering evidence only."""
 import copy
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
 import json
@@ -148,10 +149,23 @@ class CompletionOutcomeTests(unittest.TestCase):
                 if reporting:
                     with self.assertRaisesRegex(ValueError, "tool-owned"):
                         tool.record_report(td, write(Path(td) / "forged.json", forged))
-                for field in ("last_outcome", "outcome_receipts", "observed_at", "start_change"):
+                for field in ("last_outcome", "outcome_receipts", "observed_at", "start_change", "review_paths"):
                     forged_start = dict(start, **{field: {}})
                     with self.assertRaisesRegex(ValueError, "tool-owned"):
                         tool.begin_workflow(td, write(Path(td) / "forged-start.json", forged_start))
+
+    def test_begin_rejects_identity_that_cannot_finish(self):
+        with tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:
+            for size in (201, 200):
+                start = dict(workflow_id="w" * size, change=change(), task_contract=task_contract())
+                path = write(Path(td) / "start.json", start)
+                if size == 201:
+                    with self.assertRaisesRegex(ValueError, "workflow_id"):
+                        tool.begin_workflow(td, path)
+                    self.assertIsNone(tool.status(td).get("active_workflow"))
+                else:
+                    tool.begin_workflow(td, path)
+                    self.assertEqual(self.finish(td, report(start, root=td))["sequence"], 1)
 
     def test_partial_blocked_and_complete_keep_current_recovery_evidence(self):
         for reporting in (False, True):
@@ -230,6 +244,23 @@ class CompletionOutcomeTests(unittest.TestCase):
             self.assertEqual(self.ledger(td)["next_sequence"], 2)
             self.assertEqual(self.finish(td, report(second_start, root=td))["sequence"], 2)
 
+    def test_direct_report_after_opt_in_respects_retained_completion_identity(self):
+        with tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:
+            start = self.begin(td, False)
+            original = report(start, root=td)
+            completed = self.finish(td, original)
+            tool.ensure(td, field_test_reporting=True)
+            state = tool.status(td)
+            retry = tool.record_report(td, write(Path(td) / "retry.json", original))
+            self.assertTrue(retry["idempotent"])
+            self.assertEqual(retry["event_id"], completed["event_id"])
+            duplicate = dict(workflow_id=start["workflow_id"],
+                             change=dict(start["change"], parent_event_id=completed["event_id"]))
+            with self.assertRaisesRegex(ValueError, "conflicting"):
+                tool.record_report(td, write(Path(td) / "other.json", report(duplicate, root=td)))
+            self.assertEqual(tool.status(td), state)
+            self.assertEqual(self.ledger(td)["reports"], [])
+
     def test_begin_rejects_retained_ledger_identity_older_than_bounded_checkpoints(self):
         with tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:
             parent = None
@@ -264,6 +295,9 @@ class CompletionOutcomeTests(unittest.TestCase):
                         self.finish(td, completed)
                 self.assertEqual(len(self.ledger(td)["reports"]), 1)
                 self.assertIsNotNone(tool.status(td)["active_workflow"])
+                with self.assertRaisesRegex(ValueError, "unreconciled"):
+                    self.finish(td, dict(report(start, "blocked", root=td), checkpoint_id="cannot-skip"))
+                self.assertEqual(tool.status(td)["reason"], "checkpoint-unreconciled")
                 self.assertTrue(self.finish(td, completed)["idempotent"])
                 self.assertEqual(len(self.ledger(td)["reports"]), 1)
                 state = tool.status(td)
@@ -272,6 +306,19 @@ class CompletionOutcomeTests(unittest.TestCase):
                     self.assertEqual(state["latest_change"]["change"], completed["change"])
                 else:
                     self.assertEqual(state["active_workflow"]["last_outcome"]["change"], completed["change"])
+                    self.assertEqual(state["active_workflow"]["review_paths"], completed["changed_files"])
+
+    def test_invalid_review_scope_does_not_publish_unrecoverable_stage(self):
+        for reporting in (False, True):
+            with self.subTest(reporting=reporting), tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:
+                start = self.begin(td, reporting)
+                before = tool.status(td)
+                for status, path in (("partial", "../outside.py"), ("blocked", ".governance/upg.json")):
+                    with self.assertRaises(ValueError):
+                        self.finish(td, dict(report(start, status, root=td), changed_files=[path]))
+                self.assertEqual(tool.status(td), before)
+                if reporting:
+                    self.assertEqual(self.ledger(td)["reports"], [])
 
     def test_no_report_completion_retries_after_interruption_before_atomic_binding_write(self):
         with tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:
@@ -299,6 +346,89 @@ class CompletionOutcomeTests(unittest.TestCase):
                 with patch.object(tool.sys, "stdin", io.StringIO(json.dumps(report(start, root=td)))):
                     tool.finish_workflow(td, "-")
                 self.assertIsNone(tool.status(td)["active_workflow"])
+
+    def test_git_report_publishes_and_checkpoints_the_same_single_read(self):
+        with tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:
+            start = self.begin(td, True)
+            # Isolate dispatch from the native Git integration tests.
+            path = Path(td) / ".governance/upg.json"
+            binding = tool.load_json(path)
+            binding["git_checkpoint"].update(enabled=True, allowed_paths=["runtime.py"])
+            write(path, binding)
+            payload = report(start, root=td)
+            with patch.object(tool.sys, "stdin", io.StringIO(json.dumps(payload))), \
+                    patch("git_checkpoint.run_checkpoint", return_value={"status": "fixture"}) as checkpoint:
+                result = tool.record_report(td, "-")
+            self.assertEqual(result["git_checkpoint"]["status"], "fixture")
+            self.assertEqual(checkpoint.call_count, 1)
+            self.assertEqual(checkpoint.call_args.args[2], payload)
+            self.assertEqual(self.ledger(td)["reports"][0]["event_id"], checkpoint.call_args.args[3])
+
+    def test_new_observations_cannot_precede_begin_stage_or_parent_across_opt_in(self):
+        at = datetime(2026, 10, 23, 0, 0, 0, 450000, tzinfo=timezone.utc)
+        for reporting in (False, True):
+            with self.subTest(reporting=reporting), tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td, \
+                    patch.object(tool, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = at
+                start = self.begin(td, reporting)
+                clock.now.return_value = at - timedelta(microseconds=1)
+                with self.assertRaisesRegex(ValueError, "clock moved backwards"):
+                    self.finish(td, report(start, root=td))
+                clock.now.return_value = at + timedelta(microseconds=1)
+                stage = report(start, "partial", root=td)
+                self.finish(td, stage)
+                self.assertEqual(tool.status(td)["current_outcome"]["recorded_at"], "2026-10-23T00:00:00.450001Z")
+                tool.ensure(td, field_test_reporting=True)
+                clock.now.return_value = at
+                self.assertTrue(self.finish(td, stage)["idempotent"])
+                with self.assertRaisesRegex(ValueError, "clock moved backwards"):
+                    self.finish(td, report(start, root=td))
+                clock.now.return_value = at + timedelta(seconds=1)
+                self.finish(td, report(start, root=td))
+                parent = tool.status(td)["latest_change"]["event_id"]
+                clock.now.return_value = at
+                with self.assertRaisesRegex(ValueError, "clock moved backwards"):
+                    self.begin(td, True, "later", parent)
+                self.assertIsNone(tool.status(td)["active_workflow"])
+
+    def test_archived_state_sequence_is_a_floor_for_publication_and_opt_in(self):
+        for reporting in (False, True):
+            with self.subTest(reporting=reporting), tempfile.TemporaryDirectory(dir=ROOT) as td:
+                root = Path(td)
+                tool.ensure(root)
+                path = root / ".governance/upg.json"
+                binding = tool.load_json(path)
+                state = write(root / "state.json", {"fixture": "new audit"})
+                import hashlib
+                reference = dict(path=state.name, sha256=hashlib.sha256(state.read_bytes()).hexdigest())
+                binding.update(current_state_sequence=38, current_state=reference)
+                write(path, binding)
+                start = self.begin(td, reporting)
+                if reporting:
+                    self.assertEqual(self.ledger(td)["next_sequence"], 39)
+                stage = report(start, "partial", root=td)
+                stage["current_state"] = reference
+                self.finish(td, stage)
+                self.assertEqual(tool.load_json(path)["current_state_sequence"], 39)
+                self.assertEqual(self.finish(td, report(start, root=td))["sequence"], 40)
+
+    def test_report_ledger_reserves_last_slot_for_completion_and_allows_rotation_afterwards(self):
+        with tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:
+            tool.index()["project_binding"]["max_reports"] = 2
+            start = self.begin(td, True)
+            stage = report(start, "partial", root=td)
+            self.finish(td, stage)
+            with self.assertRaisesRegex(ValueError, "reserved for completion"):
+                self.finish(td, dict(stage, checkpoint_id="last"))
+            self.assertTrue(self.finish(td, stage)["idempotent"])
+            self.assertEqual(self.finish(td, report(start, root=td))["sequence"], 2)
+            parent = tool.status(td)["latest_change"]["event_id"]
+            with self.assertRaisesRegex(ValueError, "ledger is full"):
+                self.begin(td, True, "later", parent)
+            tool.export_reports(td, Path(td) / "export.json")
+            tool.purge_reports(td, True)
+            later = self.begin(td, True, "later", parent)
+            self.assertEqual(self.finish(td, report(later, root=td))["sequence"], 3)
 
     def test_multiple_partial_stages_are_ordered_idempotent_and_preserve_history(self):
         for reporting in (False, True):
@@ -435,6 +565,11 @@ class CompletionOutcomeTests(unittest.TestCase):
                 self.assertEqual(state["reason"], "checkpoint-unreconciled")
                 self.assertIsNone(state["active_workflow"])
                 count = len(self.ledger(td)["reports"])
+                with self.assertRaisesRegex(ValueError, "unreconciled"):
+                    self.begin(td, True, "later", parent)
+                other = dict(workflow_id="other", change=start["change"])
+                with self.assertRaisesRegex(ValueError, "unreconciled"):
+                    tool.record_report(td, write(Path(td) / "other.json", report(other, root=td)))
                 retry = tool.record_report(td, path)
                 self.assertTrue(retry["idempotent"])
                 self.assertEqual(len(self.ledger(td)["reports"]), count)
