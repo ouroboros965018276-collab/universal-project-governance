@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "version": "3.0.0-rc.21",
+  "observed_at_utc": "2026-12-26T22:40:54.439615+00:00",
+  "baseline_revision": "1dbca3e02edf531195c6abba6532e884d4c36d18",
+  "scope": "Tracked review, stage continuity and reporting. Scope and review obligations also apply to lightweight manual work.",
+  "canonical_provenance": "third_party/upstream-sources.json",
+  "qualification_fingerprint": "sha256:e56fa50e1c4874581319e05b219959834254adbcb94dff84e76af74ea99151da",
+  "review": [
+    {
+      "area": "Review scope",
+      "risk": "A final empty list could omit declared intermediate edits when no Git baseline existed.",
+      "control": "Accumulate bounded paths with each checkpoint. Derive the review input from stages, pending recovery, Git and explicit paths. Recompute at publication.",
+      "tests": "tests/test_completion_review.py"
+    },
+    {
+      "area": "Outcome publication",
+      "risk": "Repeated reads, pending ledger writes, clock reversal and exhausted capacity can lose or duplicate outcomes.",
+      "control": "One parsed input and publication sequence for both modes. Check retries, order, capacity and incomplete publication before admitting new events.",
+      "tests": "tests/test_completion_outcomes.py"
+    },
+    {
+      "area": "Plan identity",
+      "risk": "A retired revision name can reassign stale progress to different units.",
+      "control": "Preserve the original contract and reject reused revision identities within the observed workflow.",
+      "tests": "tests/test_task_lifecycle.py"
+    },
+    {
+      "area": "Git compatibility",
+      "risk": "Known host transport settings blocked native local Git.",
+      "control": "Recognize only the known transport shape and remove it from the process environment. Retain rejection of redirection.",
+      "tests": "tests/test_git_checkpoints.py"
+    },
+    {
+      "area": "Upstream coverage",
+      "risk": "Moving paths or mismatched inventory can invalidate the research record.",
+      "control": "Pin the current tree and selected sections. Check the inventory identity and referential consistency offline.",
+      "tests": "tests/test_upstream_sources.py"
+    }
+  ],
+  "limits": [
+    "The tool checks evidence consistency. Human or agent review still owns correctness and scope beyond observed files.",
+    "No new paid or locked trials. Historical failures and inaccessible external state remain separate."
+  ],
+  "acceptance": "Use the exact GitHub revision and its CI results, plus the local installed-file comparison and CLI behavior recorded at delivery in issue #36. This source record cannot attest to future deployment."
+}

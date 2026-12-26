@@ -65,7 +65,6 @@ class Evidence:
     def add(self, proof):
         if not proof.get("evidence"):
             raise ValueError("passed task result or acceptance requires evidence")
-        current = False
         sources = proof.get("sources", [])
         for item in sources:
             path = item["path"]
@@ -149,6 +148,13 @@ def evaluate(project, payload, active):
     if progress["revision"] != state["revision"]:
         if replan is None or replan["from_revision"] != state["revision"]:
             raise ValueError("task replan requires its current revision and an explicit reason")
+        # Reusing a retired name would let an old result describe a different plan.
+        retired = state.setdefault("retired_revisions", [])
+        if progress["revision"] in retired or progress["revision"] == contract["revision"]:
+            raise ValueError("task replan cannot reuse a retired revision")
+        if len(retired) >= 64:
+            raise ValueError("task revision history is full; finish the current plan before splitting the task")
+        retired.append(state["revision"])
         validate_units(replan["units"])
         proposed = {unit["id"]: unit for unit in replan["units"]}
         for identity, completed in state["completed"].items():

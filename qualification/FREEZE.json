@@ -4,7 +4,7 @@
     "documentation corrections that do not change frozen semantics",
     "external adapter instances/configuration that satisfy the frozen adapter contract"
   ],
-  "behavioral_fingerprint": "sha256:ec61af9070a19ef2ab90e27039befe1acdc4769d72c4a43b2cd1c77923c00b0e",
+  "behavioral_fingerprint": "sha256:d905cc21f3e07d6a43897c46ce55397d3024dfde21e6a3c4245504782a74d0c6",
   "compiler_sha256": "sha256:326ec267092bcecadfbe42ba51ba3bd9559524f294bc127e38dc77df8f4a882e",
   "deployment_sha256": "sha256:716b4348dc21f15cc35d349e2da717195a20d053a265573ed267ee1fcab8bacf",
   "evaluator_sha256": "sha256:dd42a21743505c1c715b0443a5da5bd11e5051133a10100f92df374eb91b7138",
@@ -31,13 +31,13 @@
     "qualification/analyze.py",
     "qualification/round_manifest.py"
   ],
-  "governance_model_sha256": "sha256:98a33bcc36bc5bfc0ea6a8fec83b73c4ac13bd98a9e11878814a7901b9abc583",
+  "governance_model_sha256": "sha256:962d20b0162194a327b23af1c0a119e1fd8cdf328e48fb40efe6730df1142fa9",
   "hash_algorithm_revision": "repo-relative-posix-v2",
-  "qualification_fingerprint": "sha256:75781ddf4de4cfe4429d82d2c5554d1c937fb98fb003f06e5ea0f4ead3fbcdb1",
+  "qualification_fingerprint": "sha256:e56fa50e1c4874581319e05b219959834254adbcb94dff84e76af74ea99151da",
   "qualification_protocol_sha256": "sha256:0552be93a1fdf46d922170d54efac3e98d14672cb8135e9061dc468d53f164dd",
   "runner_sha256": "sha256:40caf27d761eac9997a75d3b63fad85de08aac8b6c408d572f75c77809e3bc44",
-  "runtime_tree_sha256": "sha256:bec54ed44fd855eac9b8aabc8f485e60e233f8e2c9ad6c5c337c914d7ac20af5",
+  "runtime_tree_sha256": "sha256:93fa7c5572a8a8065507e38d3b04f27927bb4ca6b9b0e2f68499841650a1136c",
   "schema_version": 3,
   "state": "real-agent-test-freeze",
-  "version": "3.0.0-rc.20.10"
+  "version": "3.0.0-rc.21"
 }

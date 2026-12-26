@@ -169,6 +169,81 @@ class CompletionReviewTests(unittest.TestCase):
             self.assertEqual(tool.status(self.root)["active_workflow"]["last_outcome"]["status"], status)
         self.assertIsNone(tool.status(self.root)["latest_change"])
 
+    def test_no_git_stages_remain_reviewable_even_after_revert(self):
+        for reporting in (False, True):
+            with self.subTest(reporting=reporting), tempfile.TemporaryDirectory(dir=self.root) as path:
+                with patch.object(self, "root", Path(path)), patch.dict(sys.modules, project_tool=tool):
+                    start = self.begin(reporting)
+                    touched = self.root / "first.txt"
+                    touched.write_bytes(b"temporary edit")
+                    bad = report(start, "partial", root=self.root)
+                    bad.update(checkpoint_id="invalid-scope", changed_files=[".governance"])
+                    before = self.durable()
+                    with self.assertRaisesRegex(ValueError, "regular file"):
+                        self.finish(bad)
+                    self.assertEqual(before, self.durable())
+                    for i, name in enumerate(("first.txt", "last.txt")):
+                        stage = report(start, ("partial", "blocked")[i], root=self.root)
+                        stage.update(checkpoint_id="checkpoint-%d" % i, changed_files=[name])
+                        self.finish(stage)
+                    touched.unlink()
+                    before = self.durable()
+                    with self.assertRaisesRegex(ValueError, "earlier stage paths"):
+                        self.finish(self.payload(start, ["last.txt"]), direct=reporting)
+                    with self.assertRaisesRegex(ValueError, "matching active"):
+                        completion_review.review_input(self.root, [], "wrong-workflow")
+                    facts = completion_review.review_input(self.root, ["extra.txt"], start["workflow_id"])
+                    self.assertEqual(facts["scope"]["earlier"], ["first.txt", "last.txt"])
+                    self.assertIsNone(facts["scope"]["observed_git"])
+                    self.assertEqual(self.durable(), before)
+                    complete = self.payload(start, ["extra.txt", "first.txt", "last.txt"])
+                    self.assertEqual(facts["files"], complete["completion_review"]["files"])
+                    self.finish(complete, direct=reporting)
+                    self.assertIsNone(tool.status(self.root)["active_workflow"])
+
+    def test_replacing_current_state_allows_inspection_but_not_stale_publication(self):
+        state = self.root / "state.json"
+        state.write_bytes(b"{}")
+        tool.ensure(self.root)
+        def reference():
+            digest = completion_review.capture_sources(self.root, ["state.json"])["state.json"][0]
+            return dict(path="state.json", sha256=digest)
+        start = dict(workflow_id="replace-state", change=change(), task_contract=task_contract(), current_state=reference())
+        tool.begin_workflow(self.root, write(self.root / ".governance/start.json", start))
+        state.write_bytes(b'{"reviewed":true}')
+        with patch.dict(sys.modules, project_tool=tool):
+            facts = completion_review.review_input(self.root, ["state.json"], start["workflow_id"])
+        self.assertEqual(facts["scope"]["binding_issue"], "current-state-drift")
+        value = self.payload(start, ["state.json"])
+        with self.assertRaises(ValueError):
+            self.finish(value)
+        self.finish(dict(value, current_state=reference()))
+        self.assertTrue(tool.status(self.root)["ok"])
+
+    def test_stage_cannot_reserve_more_file_identities_than_a_final_report_can_hold(self):
+        start = self.begin(True)
+        stage = report(start, "partial", root=self.root)
+        paths = ["src/runtime/models/module_%03d.py" % n for n in range(400)]
+        stage.update(checkpoint_id="too-large", changed_files=paths)
+        before = self.durable()
+        with self.assertRaisesRegex(ValueError, "report capacity"):
+            self.finish(stage)
+        self.assertEqual(before, self.durable())
+
+    def test_contradictory_pass_rejected_before_publication(self):
+        start = self.begin(True)
+        before = self.durable()
+        for key, bad in (("integrity", "fail"), ("integrity", "not-checked"),
+                         ("validation", []), ("validation", ["  "]), ("overreach_concern", True)):
+            value = self.payload(start)
+            if key == "overreach_concern":
+                value["structural_scope"][key] = bad
+            else:
+                value[key] = bad
+            with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, "integrity|overreach"):
+                self.finish(value, direct=True)
+            self.assertEqual(self.durable(), before)
+
     def test_pending_ledger_drift_recovers_through_explicit_fresh_review(self):
         start = self.begin(True)
         source = self.root / "runtime.py"
@@ -187,7 +262,13 @@ class CompletionReviewTests(unittest.TestCase):
         self.assertEqual(state["completion_review_pending"]["paths"], ["runtime.py"])
         fresh = dict(workflow_id="fresh-review", change=change(), task_contract=task_contract())
         fresh["change"]["parent_event_id"] = state["latest_change"]["event_id"]
+        observation = report(dict(workflow_id="untracked", change=fresh["change"]), root=self.root)
+        with self.assertRaisesRegex(ValueError, "new tracked workflow"):
+            self.finish(reviewed_report(observation, self.root), direct=True)
         tool.begin_workflow(self.root, write(self.root / ".governance/fresh-start.json", fresh))
+        with patch.dict(sys.modules, project_tool=tool):
+            facts = completion_review.review_input(self.root, [], fresh["workflow_id"])
+        self.assertEqual(facts["scope"]["pending"], ["runtime.py"])
         with self.assertRaisesRegex(ValueError, "pending recovery scope"):
             self.finish(self.payload(fresh, ()))
         self.finish(self.payload(fresh))
@@ -200,6 +281,31 @@ class CompletionReviewTests(unittest.TestCase):
         self.assertEqual(ledger["reports"][0]["completion_review"], value["completion_review"])
         self.assertTrue(self.finish(value)["idempotent"])
         self.assertEqual(tool.status(self.root)["latest_change"], final["latest_change"])
+
+    def test_verified_rotation_of_last_slot_after_drift_preserves_recovery(self):
+        tool.index()["project_binding"]["max_reports"] = 1
+        start = self.begin(True)
+        value = self.payload(start)
+        with patch.object(tool, "_reconcile_completion", side_effect=OSError("synthetic crash")):
+            with self.assertRaises(OSError):
+                self.finish(value)
+        (self.root / "runtime.py").write_bytes(b"changed after ledger publication")
+        with self.assertRaisesRegex(ValueError, "not healthy"):
+            tool.export_reports(self.root, self.root / "export.json")
+        self.assertFalse(self.finish(value)["completed"])
+        pending = tool.status(self.root)["completion_review_pending"]
+        with self.assertRaisesRegex(ValueError, "export current evidence"):
+            tool.purge_reports(self.root, True)
+        tool.export_reports(self.root, self.root / "export.json")
+        tool.purge_reports(self.root, True)
+        state = tool.status(self.root)
+        self.assertFalse(state["ok"])
+        self.assertEqual(pending, state["completion_review_pending"])
+        fresh = dict(workflow_id="fresh", change=change(), task_contract=task_contract())
+        fresh["change"]["parent_event_id"] = state["latest_change"]["event_id"]
+        tool.begin_workflow(self.root, write(self.root / ".governance/fresh.json", fresh))
+        self.assertEqual(self.finish(self.payload(fresh))["sequence"], 2)
+        self.assertTrue(tool.status(self.root)["ok"])
 
     def test_legacy_completed_receipt_is_readable_and_exact_retry_stays_historical(self):
         for reporting in (False, True):
@@ -395,7 +501,11 @@ class CompletionReviewTests(unittest.TestCase):
         result = self.finish(stage)
         self.assertEqual(result["git_checkpoint"]["status"], "committed", result)
         (self.root / "other.py").write_bytes(b"final owned stage\n")
-        result = self.finish(self.payload(start, ["runtime.py", "other.py"]))
+        with patch.dict(sys.modules, project_tool=tool):
+            facts = completion_review.review_input(self.root, [], start["workflow_id"])
+        self.assertEqual(facts["scope"]["observed_git"], ["other.py", "runtime.py"])
+        self.assertEqual(facts["scope"]["earlier"], ["runtime.py"])
+        result = self.finish(self.payload(start, ["runtime.py", "other.py", "reverted-addition.py"]))
         self.assertEqual(result["git_checkpoint"]["status"], "committed", result)
         self.assertEqual(self.git("rev-list", "--count", "HEAD").strip(), b"3")
 
