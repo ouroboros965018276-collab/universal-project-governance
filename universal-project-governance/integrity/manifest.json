@@ -5,7 +5,7 @@
     "LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a",
     "SKILL.md": "9ad578f748a4c85ba310b09460910727d42e3bd902eaae16105051a0a6594a02",
     "VERSION.md": "10012881a373f309510351d669d5f3ac7c6ae6812e7f01856c9f48c39b012a08",
-    "policy-index.json": "4d98586cde719c54513fd61e46207c545636508d600aceb586d7b1d00c000d68",
+    "policy-index.json": "0a698580768d4f0185ccb37060a1a5e016732e680c48e2b4e9e05a52b04ab2b8",
     "schemas/audit.schema.json": "a89168f92fcbb1f51a0647526986466de67800677e588bb926c6bcc334844594",
     "schemas/execution.schema.json": "dc93b1ab8441b5aa6e62a33c397203c0034a5dfec71364eb30eeb5f0b8542bfa",
     "schemas/feedback.schema.json": "2791dba06b921c0674b6a88249e149c4c473743429dea8bc25dd965c89bd6860",
@@ -19,7 +19,7 @@
     "scripts/plan_governance.py": "30a4e9b8c37a9c6fb5188673a25c60a4335ffc6bdaa8aa448d2211f90a3419d8",
     "scripts/process_guard.py": "3cfcf23bdbeb654e263604417f11119a52503804a82b94925d368f88e8fce38a",
     "scripts/project_facts.py": "ef6db15b3baf0414b880d3dc743c7658cca90459c2261e3b840ba344cc6d38e0",
-    "scripts/project_tool.py": "c8e41a201cd03b5841e079b25eb50e33e9a8f22d7636af14ddce87687c4a9dfe",
+    "scripts/project_tool.py": "56c4d27cfe0ef1469848dacf31462f17d8b9ca3f9264fe63d894638d5b7abdbd",
     "scripts/session_lifetime.py": "455f668f892fa7ff2d01cea6b9bf1ec10b699b8dcd8e42dede85c944ce6563aa",
     "scripts/state_tool.py": "40b0cb12959ac60100b07c160bf85692fe149bd64660cc6d300e0c16b4a99286",
     "scripts/task_lifecycle.py": "a51eed4f38df8d974b5ea9cf0214ba72e6fd370a3155dad908052b001581861d",
@@ -27,5 +27,5 @@
   },
   "generated_for_version": "3.0.0-rc.21",
   "schema_version": 1,
-  "source_sha256": "0dac5c82d51357c1a48ca4b391a402f71c1bb79f90f0de2c0056bf73fa675d6f"
+  "source_sha256": "4f8918b5a72672c457f13a17c00e079912047ea5380df2592500ca065de2d1c5"
 }

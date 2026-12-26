@@ -29,7 +29,10 @@ class CompletionReviewTests(unittest.TestCase):
         self.index_patch = patch.object(tool, "index", return_value=runtime_index)
         self.index_patch.start()
         self.addCleanup(self.index_patch.stop)
-        temporary = tempfile.TemporaryDirectory(prefix="completion-review-", dir=ROOT)
+        # A nested fixture repository must never appear in its host's live diff.
+        workspace = ROOT / "eval-workspaces"
+        workspace.mkdir(exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(prefix="completion-review-", dir=workspace)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 

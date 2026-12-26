@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "version": "3.0.0-rc.21",
-  "observed_at_utc": "2026-12-26T22:40:54.439615+00:00",
+  "observed_at_utc": "2026-12-26T22:45:10.713425+00:00",
   "baseline_revision": "1dbca3e02edf531195c6abba6532e884d4c36d18",
   "scope": "Tracked review, stage continuity and reporting. Scope and review obligations also apply to lightweight manual work.",
   "canonical_provenance": "third_party/upstream-sources.json",
-  "qualification_fingerprint": "sha256:e56fa50e1c4874581319e05b219959834254adbcb94dff84e76af74ea99151da",
+  "qualification_fingerprint": "sha256:1d711e8e14898ed8b6f47c092d20c0d1adc26bee42017fcdec3b8d8b54543ccf",
   "review": [
     {
       "area": "Review scope",

@@ -383,7 +383,7 @@ def ensure(project, field_test_reporting=None):
         if (type(latest_sequence) is not int or latest_sequence < 0 or type(active_sequence) is not int
                 or active_sequence < 0 or type(latest_epoch) is not int or latest_epoch < 0):
             raise ValueError("latest completion sequence/epoch is invalid; reconcile preserved project state before enabling reporting")
-        latest_sequence = max(latest_sequence, active_sequence)
+        latest_sequence = max(latest_sequence, active_sequence, binding.get("current_state_sequence", 0))
         ledger = ledger_default(epoch=latest_epoch, next_sequence=latest_sequence + 1)
     write_json_atomic(report_path, ledger)
     write_json_atomic(binding_path, binding)
@@ -982,9 +982,12 @@ def _publish_outcome(project, payload, ensured, binding, *, require_active):
     reports = ledger["reports"] if reporting else []
     epoch = ledger["epoch"] if reporting else latest.get("epoch", 0)
     prior = max(latest.get("sequence", 0), (active or {}).get("last_outcome", {}).get("sequence", 0))
-    sequence = ledger["next_sequence"] if reporting else prior + 1
-    if sequence <= prior or epoch < latest.get("epoch", 0):
+    if (reporting and ledger["next_sequence"] <= prior) or epoch < latest.get("epoch", 0):
         raise ValueError("ledger sequence/epoch moved backwards; reconcile preserved project state before finishing")
+    # Archiving a blocked workflow can leave a newer state reference than
+    # either retained completion. Never reuse that observation's sequence.
+    sequence = max(ledger["next_sequence"] if reporting else prior + 1,
+                   binding.get("current_state_sequence", 0) + 1)
     event_id = _event_id(epoch, payload, reports + [latest, binding.get("previous_change")])
     entry = dict(payload, schema_version=1, sequence=sequence, epoch=epoch, event_id=event_id,
                  recorded_at=_observation_time(binding, reports), runtime_version=index()["version"])

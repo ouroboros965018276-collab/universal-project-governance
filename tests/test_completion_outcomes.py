@@ -391,6 +391,27 @@ class CompletionOutcomeTests(unittest.TestCase):
                     self.begin(td, True, "later", parent)
                 self.assertIsNone(tool.status(td)["active_workflow"])
 
+    def test_archived_state_sequence_is_a_floor_for_publication_and_opt_in(self):
+        for reporting in (False, True):
+            with self.subTest(reporting=reporting), tempfile.TemporaryDirectory(dir=ROOT) as td:
+                root = Path(td)
+                tool.ensure(root)
+                path = root / ".governance/upg.json"
+                binding = tool.load_json(path)
+                state = write(root / "state.json", {"fixture": "new audit"})
+                import hashlib
+                reference = dict(path=state.name, sha256=hashlib.sha256(state.read_bytes()).hexdigest())
+                binding.update(current_state_sequence=38, current_state=reference)
+                write(path, binding)
+                start = self.begin(td, reporting)
+                if reporting:
+                    self.assertEqual(self.ledger(td)["next_sequence"], 39)
+                stage = report(start, "partial", root=td)
+                stage["current_state"] = reference
+                self.finish(td, stage)
+                self.assertEqual(tool.load_json(path)["current_state_sequence"], 39)
+                self.assertEqual(self.finish(td, report(start, root=td))["sequence"], 40)
+
     def test_report_ledger_reserves_last_slot_for_completion_and_allows_rotation_afterwards(self):
         with tempfile.TemporaryDirectory(prefix="completion-test-", dir=ROOT) as td:
             tool.index()["project_binding"]["max_reports"] = 2
