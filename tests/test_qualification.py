@@ -753,13 +753,14 @@ class QualificationTests(unittest.TestCase):
                 stderr=("partial preflight " + secret).encode("utf-8"),
             )
             with patch.object(codex_cli.sys, "platform", "win32"), \
-                 patch.object(codex_cli.shutil, "which", return_value=sys.executable), \
+                 patch.object(codex_cli.shutil, "which", return_value="codex.exe"), \
                  patch.object(codex_cli, "_host_preferences", return_value={}), \
                  patch.object(codex_cli.subprocess, "run", side_effect=timeout) as mocked_run, \
-                 patch.dict(os.environ, {"CODEX_CLI_PATH": sys.executable, "UPG_ADAPTER_PREFLIGHT_TIMEOUT_SECONDS": "0.2"}):
+                 patch.dict(os.environ, {"CODEX_CLI_PATH": "", "UPG_ADAPTER_PREFLIGHT_TIMEOUT_SECONDS": "0.2"}):
                 code = codex_cli.run(str(workspace), str(task), str(condition), str(output), "fake", "test-model", "")
             payload = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(code, 124)
+            self.assertEqual(mocked_run.call_args.args[0], ["codex.exe", "doctor", "--json"])
             self.assertEqual(mocked_run.call_args.kwargs["timeout"], 0.2)
             self.assertTrue(payload["events"]["timed_out"])
             self.assertEqual(payload["events"]["failure_category"], "preflight_timed_out")
@@ -817,6 +818,16 @@ class QualificationTests(unittest.TestCase):
         tiny = CommandAdapter({"timeout_seconds": 0.1})
         with self.assertRaisesRegex(ValueError, "timeout budget too small"):
             tiny._environment()
+
+    def test_windows_cli_rejects_non_native_shim_before_launch(self):
+        with patch.object(codex_cli.sys, "platform", "win32"), \
+             patch.dict(os.environ, {"CODEX_CLI_PATH": ""}), \
+             patch.object(codex_cli.shutil, "which", return_value="codex.cmd") as lookup, \
+             patch.object(codex_cli.subprocess, "run") as launch:
+            with self.assertRaisesRegex(RuntimeError, "native executable"):
+                codex_cli.native_cli()
+            lookup.assert_called_once_with("codex.exe")
+            launch.assert_not_called()
 
     def test_codex_profile_binds_cli_identity_and_keeps_one_deadline(self):
         path = ROOT / "qualification/adapters/codex-cli-windows.json"
