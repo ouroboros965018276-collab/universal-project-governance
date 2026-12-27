@@ -19,6 +19,24 @@ sys.path.insert(0, str(ROOT / "governance-src/runtime-scripts"))
 import git_checkpoint
 
 
+class EnvironmentIsolationTests(unittest.TestCase):
+    def test_environment_fixtures_preserve_empty_values_for_real_children(self):
+        # On Windows clearing os.environ and putting it back drops empty values
+        # from native child environments. An empty Git helper reset is meaningful.
+        probe = """
+import subprocess, sys, unittest
+from test_git_checkpoints import GitEnvironmentTests
+suite = unittest.defaultTestLoader.loadTestsFromTestCase(GitEnvironmentTests)
+if not unittest.TextTestRunner().run(suite).wasSuccessful():
+    sys.exit(1)
+sys.exit(subprocess.call([sys.executable, '-B', '-c',
+    "import os, sys; sys.exit(os.getenv('UPG_EMPTY_SENTINEL') != '')"]))
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", probe], cwd=str(ROOT / "tests"),
+                                env=dict(os.environ, UPG_EMPTY_SENTINEL=""), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class GitEnvironmentTests(unittest.TestCase):
     sites = {
         "GIT_CONFIG_COUNT": "2",
@@ -29,7 +47,7 @@ class GitEnvironmentTests(unittest.TestCase):
     }
 
     def test_sites_config_is_recognized_but_not_forwarded(self):
-        with patch.dict(os.environ, self.sites, clear=True):
+        with patch.object(os, 'environ', self.sites):
             git_checkpoint._check_environment()
             self.assertFalse(set(self.sites) & git_checkpoint._env().keys())
 
@@ -43,7 +61,7 @@ class GitEnvironmentTests(unittest.TestCase):
             {**self.sites, "GIT_INDEX_FILE": "another-index"},
         ]
         for env in cases:
-            with self.subTest(keys=env.keys()), patch.dict(os.environ, env, clear=True):
+            with self.subTest(keys=env.keys()), patch.object(os, 'environ', env):
                 with self.assertRaisesRegex(git_checkpoint.CheckpointError, "git-environment-redirection"):
                     git_checkpoint._check_environment()
 

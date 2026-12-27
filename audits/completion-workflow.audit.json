@@ -1,12 +1,18 @@
 {
   "schema_version": 1,
   "version": "3.0.0",
-  "observed_at_utc": "2026-12-27T01:19:00.295447+00:00",
+  "observed_at_utc": "2026-12-27T01:31:08.824109+00:00",
   "baseline_revision": "412b5d709d5321455546cf05b7d1127e5b48813a",
   "scope": "Engineering release. Activation, recovery, source continuity, ledger preservation and packaging.",
   "canonical_provenance": "third_party/upstream-sources.json",
-  "qualification_fingerprint": "sha256:014d8b153da3ec086039a69ea4194b9964262871cb4924741706bb832227e1b3",
+  "qualification_fingerprint": "sha256:de2abc1b294c228c08eb70759714a6c272d32c08f3314b3c7f16e9211741ba8b",
   "review": [
+    {
+      "area": "Host isolation",
+      "risk": "Clearing Windows environment variables during a test loses empty transport values for later native Git processes.",
+      "control": "Replace the Python mapping in fixtures. Give real children explicit overrides and test empty-value inheritance through a child process.",
+      "tests": "tests/test_git_checkpoints.py"
+    },
     {
       "area": "Planning",
       "risk": "An interrupted task can appear idle, or a repeated option can silently lower risk.",

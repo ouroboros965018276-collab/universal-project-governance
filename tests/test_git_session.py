@@ -144,12 +144,12 @@ class GitSessionTests(unittest.TestCase):
 
 class SessionAuthorityTests(unittest.TestCase):
     def test_absent_or_invalid_native_authority_cannot_be_joined(self):
-        with mock.patch.object(LIFETIME, "_CURRENT", None), mock.patch.dict(os.environ, {}, clear=True):
+        with mock.patch.object(LIFETIME, "_CURRENT", None), mock.patch.object(os, 'environ', {}):
             self.assertIsNone(LIFETIME.join_from_environment())
             self.assertFalse(LIFETIME.active())
             with self.assertRaisesRegex(ValueError, "foreground project session"):
                 LIFETIME.spawn([sys.executable, str(RUNTIME / "git_watch.py")])
-        with mock.patch.object(LIFETIME, "_CURRENT", None), mock.patch.dict(os.environ, {LIFETIME._ENV: '{}'}, clear=True):
+        with mock.patch.object(LIFETIME, "_CURRENT", None), mock.patch.object(os, 'environ', {LIFETIME._ENV: '{}'}):
             with self.assertRaisesRegex(ValueError, "invalid inherited"):
                 LIFETIME.join_from_environment()
 

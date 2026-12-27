@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -43,7 +44,10 @@ def runner(request):
         log = self.root / ('wire-logs-' + str(self.counter))
         # Force the text stream settings that previously misdecoded UTF-8 on
         # Windows. The fixed worker intentionally bypasses both text streams.
-        with patch.dict(os.environ, {'PYTHONIOENCODING': 'cp936:surrogateescape', 'PYTHONUTF8': '0'}):
+        # Give the real child the legacy codec without clearing the host environment.
+        launch = subprocess.Popen
+        child_env = dict(os.environ, PYTHONIOENCODING='cp936:surrogateescape', PYTHONUTF8='0')
+        with patch.object(subprocess, 'Popen', side_effect=lambda *a, **kw: launch(*a, env=child_env, **kw)):
             worker = fixtures.P['ProcessWorker'](entry, fixtures.digest(spec), log)
         return worker, entry, command, log
 

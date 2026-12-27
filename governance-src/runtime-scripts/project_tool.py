@@ -68,14 +68,18 @@ def load_json(path):
                 raise
             time.sleep(0.02)
 
+def _check_legacy_temporary(path):
+    legacy = path.with_name(path.name + ".tmp")
+    if legacy.exists() or legacy.is_symlink():
+        raise ValueError("temporary managed path already exists: %s" % legacy)
+
+
 def write_json_atomic(path, value):
     path = Path(path)
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError("refusing to write through symlinked managed path")
     path.parent.mkdir(parents=True, exist_ok=True)
-    legacy = path.with_name(path.name + ".tmp")
-    if legacy.exists() or legacy.is_symlink():
-        raise ValueError("temporary managed path already exists: %s" % legacy)
+    _check_legacy_temporary(path)
     raw = (json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
     temporary = path.with_name(path.name + ".upg-" + uuid.uuid4().hex + ".tmp")
     identity = None
@@ -333,6 +337,8 @@ def ensure(project, field_test_reporting=None):
         raise ValueError("field_test_reporting must be boolean")
     binding_path = resolve(project, cfg["binding_file"])
     report_path = resolve(project, cfg["field_report_file"])
+    # Even a no-op adoption must not clear an ambiguous interrupted legacy write.
+    _check_legacy_temporary(binding_path)
     current = None
     origin = None
     if binding_path.exists():
@@ -382,6 +388,7 @@ def ensure(project, field_test_reporting=None):
         }
 
     previous_ledger = None
+    _check_legacy_temporary(report_path)
     if report_path.exists():
         previous_ledger = load_json(report_path)
         epoch, following = _ledger_position(previous_ledger)
@@ -451,7 +458,7 @@ def _observation_time(binding, reports=()):
             raise ValueError("observed clock moved backwards or lacks timezone; reconcile clock/source before recording")
     return now.isoformat().replace("+00:00", "Z")
 
-def status(project, *, _ledger_maintenance=False):
+def status(project, *, _ledger_maintenance=False, verify_progress=False):
     cfg = config()
     binding_path = resolve(project, cfg["binding_file"])
     if not binding_path.is_file():
@@ -526,8 +533,23 @@ def status(project, *, _ledger_maintenance=False):
         problems["completion-review-pending"] = ["Historical completion preserved after later source drift; begin a new workflow and review the pending paths before normal completion"]
     if state_errors:
         problems["current-state-drift"] = state_errors
+    # A healthy binding says nothing about files edited after a checkpoint.
+    # Inspect only explicit proofs on interactive reads, never during polling.
+    evidence = {}
+    last = binding.get("active_workflow", {}).get("last_outcome", {})
+    if verify_progress and last.get("task_progress") is not None:
+        from task_lifecycle import verify_evidence
+        try:
+            verify_evidence(project_root(project), last)
+        except (ValueError, OSError, KeyError, TypeError):
+            evidence["progress_evidence"] = "recheck-required"
+        else:
+            progress = last["task_progress"]
+            if progress.get("acceptance") or any(row["status"] == "passed" for row in progress["results"]):
+                evidence["progress_evidence"] = "references-current"
     return {
         "ok": not problems,
+        **evidence,
         **({"reason": next(iter(problems)), "errors": [msg for group in problems.values() for msg in group]}
            if problems else {}),
         "runtime_version": index()["version"],
@@ -1301,7 +1323,7 @@ def main():
                 field_test_reporting=True if args.field_test_reporting else None,
             )
         elif args.cmd == "status":
-            result = status(args.project)
+            result = status(args.project, verify_progress=True)
             if not result.get("ok"):
                 print(json.dumps(result, indent=2, sort_keys=True))
                 return 1

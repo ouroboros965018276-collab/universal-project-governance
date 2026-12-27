@@ -227,7 +227,8 @@ finally:
                 "def crash(source,target):\n"
                 " if Path(target).name=='upg.json':\n  assert '.upg-' in Path(source).name\n  os._exit(29)\n"
                 " return actual(source,target)\n"
-                "project_tool.os.replace=crash\nproject_tool.ensure(Path.cwd())\n")
+                # Exercise a real configuration change. Unchanged adoption no longer writes.
+                "project_tool.os.replace=crash\nproject_tool.configure_git(Path.cwd(), True, min_interval_seconds=5)\n")
         child = subprocess.Popen([sys.executable, "-c", code, str(fixture.CLI.parent)], cwd=self.root,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         output, error = child.communicate(timeout=10)
@@ -235,6 +236,7 @@ finally:
         self.assertEqual((self.root / ".governance/upg.json").read_bytes(), before)
         residues = list((self.root / ".governance").glob("upg.json.upg-*.tmp"))
         self.assertEqual(len(residues), 1)
+        self.assertEqual(json.loads(residues[0].read_bytes())["git_checkpoint"]["min_interval_seconds"], 5)
         residues[0].write_bytes(b"never adopt this interrupted candidate\n")
         self.cli("ensure", str(self.root))
         current = (self.root / ".governance/upg.json").read_bytes()

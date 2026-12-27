@@ -1,6 +1,8 @@
 # Contributing
 
-Engineering release **3.0.0**. Change canonical source, regenerate the runtime, and keep engineering, bounded development measurements, independent efficacy evidence, and formal qualification distinct. Qualification thresholds remain unchanged; current evidence and remaining gaps are recorded in [PROJECT_STATE.md](PROJECT_STATE.md).
+Engineering release **3.0.0**. Change canonical source, regenerate the runtime, and keep engineering, bounded development measurements, independent efficacy evidence, and formal qualification distinct. Qualification thresholds remain unchanged. Current evidence and remaining gaps are recorded in [PROJECT_STATE.md](PROJECT_STATE.md).
+
+Isolate test settings with a replacement Python environment mapping. Pass explicit environments to real children when testing inherited settings. Clearing and restoring the native Windows process environment can drop empty Git helper resets and break unrelated later tests.
 
 ## Structural contribution rule
 

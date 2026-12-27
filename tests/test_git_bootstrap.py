@@ -201,7 +201,7 @@ class GitBootstrapTests(unittest.TestCase):
         import os
         environment = {k: v for k, v in os.environ.items() if k not in {
             "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"}}
-        with patch.dict(os.environ, environment, clear=True):
+        with patch.object(os, 'environ', environment):
             rejected = self.checkpoint()
         self.assertEqual(rejected["status"], "blocked", rejected)
         self.assertEqual(self.git("rev-parse", "--verify", "HEAD", ok=False), b"")

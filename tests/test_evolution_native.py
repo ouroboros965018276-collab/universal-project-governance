@@ -92,7 +92,7 @@ class NativeTests(unittest.TestCase):
         return dispatch
 
     def test_explicit_configuration_and_no_secret_fields(self):
-        with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(ValueError, "UPG_NATIVE_CONFIG"):
+        with patch.object(os, 'environ', {}), self.assertRaisesRegex(ValueError, "UPG_NATIVE_CONFIG"):
             native_codex.runner({})
         for changes in ({"api_key": "forbidden"}, {"binary": "relative"}, {"artifact_root": "relative"},
                         {"timeout_seconds": float("nan")}, {"effort": "invented"}):
@@ -418,7 +418,7 @@ class NativeTests(unittest.TestCase):
         config_path = self.root / "native-config.json"
         config_path.write_text(json.dumps(self.config), encoding="utf-8")
         self.addCleanup(native_codex._configured_client.cache_clear)
-        with patch.dict(os.environ, {"UPG_NATIVE_CONFIG": str(config_path)}):
+        with patch.object(os, 'environ', {**os.environ, "UPG_NATIVE_CONFIG": str(config_path)}):
             first = native_codex.NativeCodex.from_environment()
             self.assertIs(first, native_codex.NativeCodex.from_environment())
             config_path.write_text(json.dumps(dict(self.config, effort="medium")), encoding="utf-8")

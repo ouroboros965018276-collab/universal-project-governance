@@ -194,6 +194,8 @@ assert result['host_returncode']==0,result
         self.wait_for(lambda: self.count() == 2, timeout=60)
         self.assertEqual(self.git("show", "HEAD:source.txt"), b"validated stage after actual worker crash\n")
         self.assertEqual(self.validator_count(), 1)
+        # HEAD can move before the worker records the transaction and releases the writer.
+        self.wait_for(lambda: self.state().get("checkpoint", {}).get("status") == "committed")
         self.watch("tick")
         self.assertEqual(self.count(), 2)
         self.assertEqual(self.validator_count(), 1)

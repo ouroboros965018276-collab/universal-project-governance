@@ -310,7 +310,7 @@ class ProjectRecoveryTests(unittest.TestCase):
         def run(command, **kwargs):
             commands.append((command, kwargs))
             return subprocess.CompletedProcess(command, 0, replies.pop(0), b"")
-        with patch.object(FACTS, "_bounded_git_query", side_effect=run), patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_SSH_COMMAND": "unsafe"}):
+        with patch.object(FACTS, "_bounded_git_query", side_effect=run), patch.object(os, 'environ', {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_SSH_COMMAND": "unsafe"}):
             result, gaps = FACTS.git_state(self.root, ["main.py"], sys.executable)
         self.assertTrue(result["available"]); self.assertFalse(gaps)
         self.assertEqual(result["changed_paths"], ["main.py"])

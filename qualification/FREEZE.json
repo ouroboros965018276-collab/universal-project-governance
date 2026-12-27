@@ -4,7 +4,7 @@
     "documentation corrections that do not change frozen semantics",
     "external adapter instances/configuration that satisfy the frozen adapter contract"
   ],
-  "behavioral_fingerprint": "sha256:15b798df87e9c0bbf74c8604425bacec0e22c61b36d218dcaf6b30794d108542",
+  "behavioral_fingerprint": "sha256:1683d30895ab0d73b6d15758f7dcfde3845096f62c1311f631e59a63a50a1518",
   "compiler_sha256": "sha256:239b5dc6d0ad6361c5633f210a48d4f2f6f3a8d00168fae4f879dcc366a8a75a",
   "deployment_sha256": "sha256:bfde876296f1e40a9b8219ce309128c014519d4466986109b65b2da30b8cb666",
   "evaluator_sha256": "sha256:dd42a21743505c1c715b0443a5da5bd11e5051133a10100f92df374eb91b7138",
@@ -33,10 +33,10 @@
   ],
   "governance_model_sha256": "sha256:1d29c88c9428a2e37197638202d8a8a7429109d2ba068a83685fbbb4f56f3293",
   "hash_algorithm_revision": "repo-relative-posix-v2",
-  "qualification_fingerprint": "sha256:014d8b153da3ec086039a69ea4194b9964262871cb4924741706bb832227e1b3",
+  "qualification_fingerprint": "sha256:de2abc1b294c228c08eb70759714a6c272d32c08f3314b3c7f16e9211741ba8b",
   "qualification_protocol_sha256": "sha256:0552be93a1fdf46d922170d54efac3e98d14672cb8135e9061dc468d53f164dd",
   "runner_sha256": "sha256:9515ff9a08272eac39eba0fc59bc59fbc5134ba6b205fa249e6e377650ce2359",
-  "runtime_tree_sha256": "sha256:bfa2c2e70255b1d19b197d4e7f801f9e8bfcc6294e42fd9cc4aa0a6c98cc3586",
+  "runtime_tree_sha256": "sha256:6a75e619e802c408efce1ce4b0d72eabd65af4486d754dd63835f13cb25f9079",
   "schema_version": 3,
   "state": "real-agent-test-freeze",
   "version": "3.0.0"

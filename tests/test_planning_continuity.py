@@ -1,5 +1,6 @@
 """Exercise the packaged planner as a read-only client of the project lifecycle."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -68,6 +69,30 @@ class PlanningContinuityTests(unittest.TestCase):
                     self.assertEqual(sum(c.startswith("Operational " + group + ":")
                                          for c in resumed["required_closures"]), 1)
 
+    def test_recovery_rechecks_prior_proofs_without_changing_or_reassigning_work(self):
+        self.invoke("project_tool.py", "ensure", self.root)
+        start = dict(workflow_id="prior", change=change(), task_contract=task_contract())
+        self.invoke("project_tool.py", "begin", self.root, "--input", write(self.root / "start.json", start))
+        source = self.root / "runtime.py"
+        source.write_bytes(b"original")
+        step = report(start, "partial", self.root)
+        step.update(checkpoint_id="checked", handoff="created")
+        step["task_progress"]["results"] = report(start, "complete", self.root)["task_progress"]["results"]
+        self.invoke("project_tool.py", "finish", self.root, "--input", write(self.root / "step.json", step))
+        for raw in (b"original", b"changed", None, b"original"):
+            if raw is None:
+                source.unlink()
+            else:
+                source.write_bytes(raw)
+            state = self.invoke("project_tool.py", "status", self.root)
+            self.assertTrue(state["ok"])
+            changed = raw != b"original"
+            self.assertEqual(state["progress_evidence"], "recheck-required" if changed else "references-current")
+            plan = self.plan()
+            self.assertEqual("stale-evidence" in plan["recovery"]["triggers"], changed)
+            self.assertIn("resume", plan["recovery"]["triggers"])
+            self.assertNotIn(source.name, json.dumps(plan))
+
     def test_review_and_state_drift_allow_recovery_but_not_normal_completion(self):
         self.invoke("project_tool.py", "ensure", self.root, "--field-test-reporting")
         original = json.loads(self.binding.read_bytes())
@@ -135,7 +160,13 @@ class PlanningContinuityTests(unittest.TestCase):
                                  "--context", str(path)], capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(b"fabricated", result.stdout)
-        self.assertEqual(result.stdout.count(b"[unrecognized identifier]"), 3)
+        self.assertEqual(result.stdout.count(b"[unrecognized identifier]"), 2)
+        legacy = subprocess.run([sys.executable, "-B", str(SCRIPTS / "plan_governance.py"),
+                                 "--context", str(path)], env=dict(os.environ, PYTHONIOENCODING="cp1252"),
+                                capture_output=True)
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        self.assertIn(br"\u975e\u6807\u51c6", legacy.stdout)
+        self.assertTrue(any("非标准" in w for w in self.plan("--context", path)["warnings"]))
 
     def test_unknown_signal_is_visible_without_implying_a_known_policy(self):
         plan = self.plan("--signal", "secret-boundary")

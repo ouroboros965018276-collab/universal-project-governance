@@ -25,10 +25,11 @@ UPG_SPEC.loader.exec_module(UPG)
 # packaging and mutant-manifest checks of the *next* run.
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
-def run(*args, cwd=None):
+def run(*args, cwd=None, env=None):
     return subprocess.run(
         [PY, *map(str, args)],
         cwd=str(cwd or ROOT),
+        env=env,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -783,8 +784,8 @@ class CompiledRuntimeTests(unittest.TestCase):
             other = pathlib.Path(td) / "compiler"
             other.mkdir()
             (other / "__init__.py").write_text("raise AssertionError('foreign compiler')", encoding="utf-8")
-            with patch.dict(os.environ, PYTHONPATH=td):
-                cp2 = run("tools/package_release.py", RUNTIME, "--output-dir", second)
+            cp2 = run("tools/package_release.py", RUNTIME, "--output-dir", second,
+                      env=dict(os.environ, PYTHONPATH=td))
             self.assertEqual(cp1.returncode, 0, cp1.stdout + cp1.stderr)
             self.assertEqual(cp2.returncode, 0, cp2.stdout + cp2.stderr)
             z1 = next(first.glob("*.zip"))

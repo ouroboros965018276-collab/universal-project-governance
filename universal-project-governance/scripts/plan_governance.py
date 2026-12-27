@@ -183,13 +183,16 @@ def _project_context(index: dict, ctx: dict, state: dict, warnings: list) -> tup
         unfinished = True
         if workflow.get("last_outcome", {}).get("status") in {"partial", "blocked"}:
             signals.add("resume")
+        if state.get("progress_evidence") == "recheck-required":
+            warnings.append("stale-evidence: prior proofs changed or could not be verified. Recheck against original acceptance before relying on prior results")
+            signals.add("stale-evidence")
     return dict(ctx, field_test_reporting=state["field_test_reporting"],
                 unfinished=unfinished, signals=sorted(signals)), restriction
 
 
 def _display_hints(values):
     """Show useful identifiers without rendering arbitrary project text as Markdown."""
-    return ", ".join(value if 0 < len(value) <= 80 and value.isascii()
+    return ", ".join(value if 0 < len(value) <= 80
                      and all(c.isalnum() or c in "-_." for c in value)
                      else "[unrecognized identifier]" for value in values)
 
@@ -359,7 +362,7 @@ def main() -> int:
     try:
         index = load_index()
         ctx = normalize_context(args)
-        state = project_status(args.project_root) if args.project_root else None
+        state = project_status(args.project_root, verify_progress=True) if args.project_root else None
         plan = compile_plan(index, ctx, project_state=state)
     except (OSError, ValueError, OverflowError) as exc:
         print("error: %s" % exc, file=sys.stderr)
@@ -367,7 +370,9 @@ def main() -> int:
     if args.json:
         print(json.dumps(plan, separators=(",", ":"), ensure_ascii=True))
     else:
-        sys.stdout.write(render_markdown(plan))
+        text = render_markdown(plan)
+        encoding = sys.stdout.encoding or "utf-8"
+        sys.stdout.write(text.encode(encoding, "backslashreplace").decode(encoding))
     return 0
 
 

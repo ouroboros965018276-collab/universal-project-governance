@@ -163,9 +163,7 @@ class RC9Tests(unittest.TestCase):
             }, ensure_ascii=False).encode('utf-8')
             doctor = subprocess.CompletedProcess([], 0, doctor_stdout, b'')
             turn = subprocess.CompletedProcess([], 0, b'{"type":"turn.completed"}\n', b'')
-            with patch('qualification.adapters.codex_cli.sys.platform', 'win32'), patch.dict(
-                os.environ, {'CODEX_HOME': td, 'CODEX_CLI_PATH': ''}, clear=False
-            ), patch(
+            with patch('qualification.adapters.codex_cli.sys.platform', 'win32'), patch.object(os, 'environ', {**os.environ, 'CODEX_HOME': td, 'CODEX_CLI_PATH': ''}), patch(
                 'qualification.adapters.codex_cli.tomllib',
                 SimpleNamespace(loads=lambda _: {
                     'windows': {'sandbox': 'elevated'},
@@ -218,9 +216,7 @@ class RC9Tests(unittest.TestCase):
                     'details': {'sandbox provisioning': 'failed', 'error code': 'helper_sandbox_lock_failed'},
                 }},
             }), 'raw private diagnostic')
-            with patch('qualification.adapters.codex_cli.sys.platform', 'win32'), patch.dict(
-                os.environ, {'CODEX_HOME': td, 'CODEX_CLI_PATH': ''}, clear=False
-            ), patch(
+            with patch('qualification.adapters.codex_cli.sys.platform', 'win32'), patch.object(os, 'environ', {**os.environ, 'CODEX_HOME': td, 'CODEX_CLI_PATH': ''}), patch(
                 'qualification.adapters.codex_cli.tomllib',
                 SimpleNamespace(loads=lambda _: {'windows': {'sandbox': 'elevated'}}),
             ), patch('qualification.adapters.codex_cli.shutil.which', return_value='codex.exe'), patch(
@@ -237,10 +233,10 @@ class RC9Tests(unittest.TestCase):
 
     def test_command_adapter_does_not_forward_undeclared_host_environment(self):
         adapter = CommandAdapter({'environment_passthrough': ['CODEX_HOME', 'HTTPS_PROXY']})
-        with patch.dict(os.environ, {
+        with patch.object(os, 'environ', {
             'CODEX_HOME': 'C:/codex-home', 'HTTPS_PROXY': 'http://proxy.invalid:8080',
             'CODEX_THREAD_ID': 'outer-thread', 'CODEX_SHELL': 'outer-shell',
-        }, clear=True):
+        }):
             env = adapter._environment()
         self.assertEqual(env['CODEX_HOME'], 'C:/codex-home')
         self.assertEqual(env['HTTPS_PROXY'], 'http://proxy.invalid:8080')

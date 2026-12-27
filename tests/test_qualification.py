@@ -722,7 +722,7 @@ class QualificationTests(unittest.TestCase):
                  patch.object(codex_cli, "_host_preferences", return_value={}), \
                  patch.object(codex_cli, "_preflight_windows_sandbox", return_value=None), \
                  patch.object(codex_cli.subprocess, "run", side_effect=timeout) as mocked_run, \
-                 patch.dict(os.environ, {"UPG_ADAPTER_TIMEOUT_SECONDS": "4"}):
+                 patch.object(os, 'environ', {**os.environ, "UPG_ADAPTER_TIMEOUT_SECONDS": "4"}):
                 code = codex_cli.run(str(workspace), str(task), str(condition), str(output), "fake", "test-model", "")
             payload = json.loads(output.read_text(encoding="utf-8"))
             public = json.dumps(payload)
@@ -756,7 +756,7 @@ class QualificationTests(unittest.TestCase):
                  patch.object(codex_cli.shutil, "which", return_value="codex.exe"), \
                  patch.object(codex_cli, "_host_preferences", return_value={}), \
                  patch.object(codex_cli.subprocess, "run", side_effect=timeout) as mocked_run, \
-                 patch.dict(os.environ, {"CODEX_CLI_PATH": "", "UPG_ADAPTER_PREFLIGHT_TIMEOUT_SECONDS": "0.2"}):
+                 patch.object(os, 'environ', {**os.environ, "CODEX_CLI_PATH": "", "UPG_ADAPTER_PREFLIGHT_TIMEOUT_SECONDS": "0.2"}):
                 code = codex_cli.run(str(workspace), str(task), str(condition), str(output), "fake", "test-model", "")
             payload = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(code, 124)
@@ -821,7 +821,7 @@ class QualificationTests(unittest.TestCase):
 
     def test_windows_cli_rejects_non_native_shim_before_launch(self):
         with patch.object(codex_cli.sys, "platform", "win32"), \
-             patch.dict(os.environ, {"CODEX_CLI_PATH": ""}), \
+             patch.object(os, 'environ', {**os.environ, "CODEX_CLI_PATH": ""}), \
              patch.object(codex_cli.shutil, "which", return_value="codex.cmd") as lookup, \
              patch.object(codex_cli.subprocess, "run") as launch:
             with self.assertRaisesRegex(RuntimeError, "native executable"):
@@ -838,7 +838,7 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(installed.identity()["host_tool_version"], "0.160.0")
         self.assertEqual(updated.config["agent"]["scaffold_version"], "codex-cli-0.180.0-alpha.5.1")
         self.assertNotEqual(installed.identity()["adapter_config_sha256"], updated.identity()["adapter_config_sha256"])
-        with patch.dict(os.environ, {"CODEX_CLI_PATH": "other-cli"}):
+        with patch.object(os, 'environ', {**os.environ, "CODEX_CLI_PATH": "other-cli"}):
             env = installed._environment()
         self.assertEqual(env["CODEX_CLI_PATH"], sys.executable)
         self.assertEqual(env["UPG_EXPECTED_CODEX_VERSION"], "0.160.0")
@@ -860,7 +860,7 @@ class QualificationTests(unittest.TestCase):
             root = pathlib.Path(td)
             task, out = root / "input.txt", root / "report.json"
             task.write_text("synthetic", encoding="utf-8")
-            with patch.dict(os.environ, {"CODEX_CLI_PATH": sys.executable, "UPG_EXPECTED_CODEX_VERSION": "0.160.0"}), \
+            with patch.object(os, 'environ', {**os.environ, "CODEX_CLI_PATH": sys.executable, "UPG_EXPECTED_CODEX_VERSION": "0.160.0"}), \
                  patch.object(codex_cli, "_host_preferences", return_value={}), \
                  patch.object(codex_cli, "_preflight_windows_sandbox", return_value={}), \
                  patch.object(codex_cli.subprocess, "run", return_value=SimpleNamespace(
@@ -885,7 +885,7 @@ class QualificationTests(unittest.TestCase):
             root = pathlib.Path(td)
             task, out = root / "fixture", root / "out.json"
             task.write_bytes(b"test")
-            with patch.dict(os.environ, {"UPG_EXPECTED_CODEX_VERSION": "1.2.3"}), \
+            with patch.object(os, 'environ', {**os.environ, "UPG_EXPECTED_CODEX_VERSION": "1.2.3"}), \
                  patch.object(codex_cli, "native_cli", return_value="synthetic"), \
                  patch.object(codex_cli, "_host_preferences", return_value={}), \
                  patch.object(codex_cli, "_preflight_windows_sandbox", return_value=ready), \
@@ -903,7 +903,7 @@ class QualificationTests(unittest.TestCase):
             root = pathlib.Path(td)
             task, out = root / "fixture", root / "out.json"
             task.write_bytes(b"test")
-            with patch.dict(os.environ, {"UPG_EXPECTED_CODEX_VERSION": ""}), \
+            with patch.object(os, 'environ', {**os.environ, "UPG_EXPECTED_CODEX_VERSION": ""}), \
                  patch.object(codex_cli, "native_cli", return_value="synthetic"), \
                  patch.object(codex_cli, "_host_preferences", return_value={}), \
                  patch.object(codex_cli, "_preflight_windows_sandbox", return_value={}), \

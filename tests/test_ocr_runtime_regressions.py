@@ -247,7 +247,7 @@ class OcrRuntimeRegressions(unittest.TestCase):
     def test_failed_watcher_start_does_not_publish_current(self):
         spec = {"root": str(self.root), "token": "a" * 32, "read": 123, "group": None, "gate": None}
         if os.name != "nt": spec["group"] = os.getpgrp()
-        with patch.object(LIFETIME, "_CURRENT", None), patch.dict(os.environ, {LIFETIME._ENV: json.dumps(spec)}), \
+        with patch.object(LIFETIME, "_CURRENT", None), patch.object(os, 'environ', {**os.environ, LIFETIME._ENV: json.dumps(spec)}), \
              patch.object(LIFETIME, "_adopt_pipe", return_value=123), \
              patch.object(LIFETIME.os, "close") as close, \
              patch.object(LIFETIME.threading.Thread, "start", side_effect=RuntimeError("start")):

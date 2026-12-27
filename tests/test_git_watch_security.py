@@ -136,7 +136,7 @@ class GitWatchSecurityTests(unittest.TestCase):
         self.assertEqual(lifetime.without_session_environment(original),
                          {"PATH": "ordinary-native-path", "OWNER_SETTING": "preserve"})
         self.assertEqual(original, before)
-        with mock.patch.dict(os.environ, original, clear=True):
+        with mock.patch.object(os, 'environ', original):
             self.assertEqual(lifetime.without_session_environment(),
                              {"PATH": "ordinary-native-path", "OWNER_SETTING": "preserve"})
             self.assertEqual(dict(os.environ), before)

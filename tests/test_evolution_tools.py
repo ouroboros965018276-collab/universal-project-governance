@@ -292,7 +292,7 @@ class ToolAdapterTests(unittest.TestCase):
             except ValueError:
                 return original_open(path, *args, **kwargs)
             raise AssertionError("adapter must not read, copy or alter host configuration")
-        with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}), \
+        with mock.patch.object(os, 'environ', {**os.environ, "CODEX_HOME": str(home)}), \
                 mock.patch("evolution.tool_codex.Path.open", guarded_open), \
                 mock.patch("evolution.tool_codex.subprocess.run", side_effect=self.fake_run):
             control = self.adapter.run(task(), prompt="control runtime and plan",

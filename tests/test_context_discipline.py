@@ -24,7 +24,7 @@ def module(name, path):
 
 COMPILER = module("context_discipline_compiler", ROOT / "compiler/compile_governance.py")
 STATE = module("context_discipline_state", SOURCE / "runtime-scripts/state_tool.py")
-with patch.dict(sys.modules, state_tool=STATE):
+with patch.object(sys, "path", [str(SOURCE / "runtime-scripts"), *sys.path]), patch.dict(sys.modules, state_tool=STATE):
     PROJECT = module("context_discipline_project", SOURCE / "runtime-scripts/project_tool.py")
 with patch.dict(sys.modules, project_tool=PROJECT):
     PLANNER = module("context_discipline_planner", SOURCE / "runtime-scripts/plan_governance.py")
