@@ -6,10 +6,12 @@
 
 任务从[接单和阶段推进](docs/task-lifecycle.md)进入，修改后按[完成审查](docs/completion-review.md)核对所有已知触及路径。报告开启和关闭使用同一判断。若发布中断，先以原输入重试，对账后再继续。恢复时以实际工作树、绑定和当前证据为准。时间、来源和验证范围不能从版本号推断。
 
-[当前审计](audits/completion-workflow.audit.json)记录工程适配和验证边界。[工单 #36](https://github.com/ouroboros965018276-collab/universal-project-governance/issues/36)记录交付与遗留条件，实际合入和 CI 以 GitHub 对应修订为准。本机安装、宿主发现和实际执行需要各自的收据。
+[当前审计](audits/completion-workflow.audit.json)记录工程适配和验证边界。[工单 #36](https://github.com/ouroboros965018276-collab/universal-project-governance/issues/36)记录交付与复验结果，实际合入和 CI 以 GitHub 对应修订为准。本机安装、宿主发现和实际执行需要各自的收据。
 
-## 仍需独立证据的事项
+## 当前验收边界
 
-- 五个旧 C 盘 UPG 临时目录的访问仍受限，内容和大小未知。需经原生入口获得合法访问后再核对归属与可清理性。未更改权限。
-- Yggdrasil 项目执行网关上次未完成派发，仍缺业务回执。官方连接恢复后先查原状态，不能重放不确定的写入。归档的全项目工作流与历史失败证据保留。
-- 正式资格 **UNASSESSED**，locked **NOT_RUN**，跨 Agent 质量、token 与总耗时净收益 **NOT_ESTABLISHED**。工程回归和安装验证只覆盖已运行的路径。未新增付费实测、系统自启、宿主全局配置或会话外常驻。
+2026-12-27（Asia/Shanghai）已复核并移除五个旧测试目录。目录由旧沙箱账号创建，当前普通用户无法列举。管理员逐层确认只有空目录，按从内到外的顺序非递归删除，未更改权限。两个工作入口的处置结果与安装核验见[工单 #36](https://github.com/ouroboros965018276-collab/universal-project-governance/issues/36)。
+
+[RC21 工程矩阵](https://github.com/ouroboros965018276-collab/universal-project-governance/actions/runs/52025057956)按测试标识核对通过记录。平台专用测试在适用平台执行，版本受限模块在支持的解释器上展开。跳过记录仍按原环境列示。开发任务的离线重放、退役资料的一致性检查和真实模型试验分别记录，原始失败与证据不足的结论保持原样。
+
+正式资格 **UNASSESSED**，locked **NOT_RUN**，跨 Agent 质量、token 与总耗时净收益 **NOT_ESTABLISHED**。未新增付费实测、系统自启、宿主常驻或权限模式变更。

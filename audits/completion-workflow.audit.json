@@ -40,7 +40,7 @@
   ],
   "limits": [
     "The tool checks evidence consistency. Human or agent review still owns correctness and scope beyond observed files.",
-    "No new paid or locked trials. Historical failures and inaccessible external state remain separate."
+    "No new paid or locked trials. Historical failures retain their original status. Offline replay verifies engineering behavior only."
   ],
   "acceptance": "Use the exact GitHub revision and its CI results, plus the local installed-file comparison and CLI behavior recorded at delivery in issue #36. This source record cannot attest to future deployment."
 }
