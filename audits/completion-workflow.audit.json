@@ -1,12 +1,36 @@
 {
   "schema_version": 1,
-  "version": "3.0.0-rc.21",
-  "observed_at_utc": "2026-12-27T00:19:48.047064+00:00",
-  "baseline_revision": "1dbca3e02edf531195c6abba6532e884d4c36d18",
-  "scope": "Tracked review, stage continuity and reporting. Scope and review obligations also apply to lightweight manual work.",
+  "version": "3.0.0",
+  "observed_at_utc": "2026-12-27T01:19:00.295447+00:00",
+  "baseline_revision": "412b5d709d5321455546cf05b7d1127e5b48813a",
+  "scope": "Engineering release. Activation, recovery, source continuity, ledger preservation and packaging.",
   "canonical_provenance": "third_party/upstream-sources.json",
-  "qualification_fingerprint": "sha256:53b1a5c736504d4ed96644005c3f12167d38a146036cffd22fe094c503475f60",
+  "qualification_fingerprint": "sha256:014d8b153da3ec086039a69ea4194b9964262871cb4924741706bb832227e1b3",
   "review": [
+    {
+      "area": "Planning",
+      "risk": "An interrupted task can appear idle, or a repeated option can silently lower risk.",
+      "control": "Read the live project state and reject ambiguous input. Keep idle work lightweight.",
+      "tests": "tests/test_planning_continuity.py"
+    },
+    {
+      "area": "Evidence continuity",
+      "risk": "Replacing proof could hide changes to earlier non-Git evidence.",
+      "control": "Retain bounded source identities. Require review of observed changes without claiming Git ownership.",
+      "tests": "tests/test_review_continuity.py"
+    },
+    {
+      "area": "Reporting",
+      "risk": "Adoption could create an empty ledger after history loss.",
+      "control": "Allow initialization on first opt-in only. Reject missing enabled ledgers before publishing.",
+      "tests": "tests/test_ledger_continuity.py"
+    },
+    {
+      "area": "Distribution",
+      "risk": "A same-named external tree or candidate marker could be mistaken for a release.",
+      "control": "Build from the canonical compiler, verify exact release markers and compare ZIP contents and digest.",
+      "tests": "tests/test_compiled_runtime.py"
+    },
     {
       "area": "Review scope",
       "risk": "A final empty list could omit declared intermediate edits when no Git baseline existed.",
@@ -46,7 +70,8 @@
   ],
   "limits": [
     "The tool checks evidence consistency. Human or agent review still owns correctness and scope beyond observed files.",
-    "No new paid or locked trials. Historical failures retain their original status. Offline replay verifies engineering behavior only."
+    "No new paid or locked trials. Historical failures retain their original status. Offline replay verifies engineering behavior only.",
+    "A discoverable skill does not guarantee implicit selection. Helpers enforce tracked submissions, not host-wide interception."
   ],
-  "acceptance": "Use the exact GitHub revision and its CI results, plus the local installed-file comparison and CLI behavior recorded at delivery in issue #36. This source record cannot attest to future deployment."
+  "acceptance": "Compare the v3.0.0 commit and its CI with the installed tree and fresh-session receipts. This source record cannot attest to future deployment."
 }

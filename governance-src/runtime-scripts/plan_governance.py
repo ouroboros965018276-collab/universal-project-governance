@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import lru_cache
 import json
 from pathlib import Path
 import sys
@@ -16,29 +17,61 @@ def load_index() -> dict:
     return json.loads((root / "policy-index.json").read_text(encoding="utf-8"))
 
 
+@lru_cache(maxsize=1)
+def _fact_helpers():
+    """Reuse the exact sibling's code across plans. Never cache project facts."""
+    import importlib.util
+    path = Path(__file__).resolve().with_name("project_facts.py")
+    loaded = sys.modules.get("project_facts")
+    if getattr(loaded, "__file__", None) and Path(loaded.__file__).resolve() == path:
+        return loaded
+    # Some hosts load the planner by path without placing its siblings on sys.path.
+    spec = importlib.util.spec_from_file_location("_upg_project_facts", path)
+    if spec is None or spec.loader is None:
+        raise ValueError("project fact helper is unavailable")
+    try:
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+    except (OSError, ImportError, AttributeError) as exc:
+        raise ValueError("project fact helper cannot load") from exc
+    return helper
+
+
+class _Once(argparse.Action):
+    """Refuse ambiguous scalar options before argparse can overwrite the first value."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error("%s may be supplied only once" % option_string)
+        if self.nargs != 0 and not values:
+            parser.error("%s requires a nonempty value" % option_string)
+        setattr(namespace, self.dest, True if self.nargs == 0 else values)
+
+
 def normalize_context(args: argparse.Namespace) -> dict:
-    if args.context:
+    if args.context is not None:
         if (args.operation is not None or args.domain or args.signal or args.profile
                 or args.risk or args.unfinished or args.audit):
             raise ValueError("--context cannot be combined with task normalization flags")
-        data = json.loads(Path(args.context).read_text(encoding="utf-8-sig"))
+        data = _fact_helpers().strict_json(Path(args.context).read_bytes())
     else:
         risk = {}
         for item in args.risk:
             if "=" not in item:
                 raise ValueError("--risk expects key=0|1|2")
             key, raw = item.split("=", 1)
-            value = int(raw)
-            if value < 0 or value > 2:
+            if key in risk:
+                raise ValueError("duplicate --risk dimension: %s" % key)
+            if raw not in {"0", "1", "2"}:
                 raise ValueError("risk values must be 0..2")
-            risk[key] = value
+            risk[key] = int(raw)
         data = {
             "operation": args.operation or "edit",
             "domains": args.domain or ["code"],
             "signals": args.signal or [],
             "profiles": args.profile or [],
-            "unfinished": args.unfinished,
-            "explicit_audit": args.audit,
+            "unfinished": bool(args.unfinished),
+            "explicit_audit": bool(args.audit),
             "risk": risk,
         }
     if not isinstance(data, dict):
@@ -65,7 +98,10 @@ def validate_context(ctx: dict, index: dict) -> None:
                 )
     schema_path = Path(__file__).resolve().parents[1] / "schemas" / "task-context.schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
-    errors = validate_node(ctx, schema)
+    try:
+        errors = validate_node(ctx, schema)
+    except OverflowError as exc:
+        raise ValueError("invalid task context: numeric value exceeds bounds") from exc
     if errors:
         raise ValueError("invalid task context: " + "; ".join(errors))
 
@@ -123,8 +159,48 @@ def operational_closures(index: dict, active: set, field_reporting: bool, report
     return result
 
 
-def compile_plan(index: dict, ctx: dict) -> dict:
+def _project_context(index: dict, ctx: dict, state: dict, warnings: list) -> tuple:
+    """Translate read-only project status into the existing task signals."""
+    reason = state.get("reason")
+    if reason == "binding-missing":
+        warnings.append("binding-missing: run project_tool ensure before the first project change")
+        reporting = index.get("project_binding", {}).get("field_test_reporting", False)
+        return dict(ctx, field_test_reporting=reporting), None
+    signals = set(ctx.get("signals", []))
+    unfinished = ctx.get("unfinished", False)
+    restriction = None
+    if not state.get("ok"):
+        if (reason not in {"completion-review-pending", "current-state-drift"}
+                or state.get("git_checkpoint", {}).get("journal")):
+            raise ValueError("project binding is not healthy: %s" % reason)
+        warnings.append("%s: recovery only. Check project_tool status and re-review affected paths" % reason)
+        restriction = "read-only recovery until status is reconciled and affected paths are reviewed again"
+        signals.add("stale-evidence")
+        unfinished = True
+    workflow = state.get("active_workflow")
+    if workflow is not None:
+        warnings.append("active workflow: verify task identity in project_tool status before continuing")
+        unfinished = True
+        if workflow.get("last_outcome", {}).get("status") in {"partial", "blocked"}:
+            signals.add("resume")
+    return dict(ctx, field_test_reporting=state["field_test_reporting"],
+                unfinished=unfinished, signals=sorted(signals)), restriction
+
+
+def _display_hints(values):
+    """Show useful identifiers without rendering arbitrary project text as Markdown."""
+    return ", ".join(value if 0 < len(value) <= 80 and value.isascii()
+                     and all(c.isalnum() or c in "-_." for c in value)
+                     else "[unrecognized identifier]" for value in values)
+
+
+def compile_plan(index: dict, ctx: dict, *, project_state=None) -> dict:
+    # Validate the caller's input before a binding can mask an invalid field.
     validate_context(ctx, index)
+    warnings = []
+    restriction = None
+    if project_state is not None:
+        ctx, restriction = _project_context(index, ctx, project_state, warnings)
     policies = {p["id"]: p for p in index["policies"]}
     if len(policies) != len(index["policies"]):
         raise ValueError("duplicate policy ID in policy index")
@@ -169,10 +245,13 @@ def compile_plan(index: dict, ctx: dict) -> dict:
     handoff = "required" if ctx.get("unfinished") else "not-required"
     evidence = []
     closures = []
-    warnings = []
+    known_signals = {s for policy in policies.values() for s in policy["triggers"].get("signals", [])}
+    unknown_signals = sorted(set(ctx.get("signals", [])) - known_signals)
+    if unknown_signals:
+        warnings.append("unknown signals have no policy trigger: " + _display_hints(unknown_signals))
     unknown_profiles = sorted(set(ctx.get("profiles", [])) - set(index["profiles"]))
     if unknown_profiles:
-        warnings.append("unknown optional profiles use universal task/risk rules: " + ", ".join(unknown_profiles))
+        warnings.append("unknown optional profiles use universal task/risk rules: " + _display_hints(unknown_profiles))
     assessed_risk = ctx.get("risk", {})
     missing_risk = sorted(set(index["risk_model"]["dimensions"]) - set(assessed_risk))
     if missing_risk:
@@ -205,8 +284,9 @@ def compile_plan(index: dict, ctx: dict) -> dict:
     if risk_level in {"trivial", "low"} and len(active) > budget:
         warnings.append("low-risk plan activates %d policies; default budget is %d" % (len(active), budget))
 
-    closures.extend(operational_closures(index, active, ctx.get("field_test_reporting",
-        index.get("project_binding", {}).get("field_test_reporting")) is True, report))
+    default_reporting = index.get("project_binding", {}).get("field_test_reporting")
+    field_reporting = ctx.get("field_test_reporting", default_reporting) is True
+    closures.extend(operational_closures(index, active, field_reporting, report))
 
     plan = {
         "version": index["version"],
@@ -218,14 +298,7 @@ def compile_plan(index: dict, ctx: dict) -> dict:
         "required_closures": closures,
         "evidence": evidence,
         "report": report,
-        "field_report_obligation": (
-            "required-before-completion"
-            if ctx.get(
-                "field_test_reporting",
-                index.get("project_binding", {}).get("field_test_reporting"),
-            ) is True
-            else "not-required"
-        ),
+        "field_report_obligation": "required-before-completion" if field_reporting else "not-required",
         "field_report_file": index.get("project_binding", {}).get("field_report_file"),
         "handoff": handoff,
         "warnings": warnings,
@@ -234,18 +307,13 @@ def compile_plan(index: dict, ctx: dict) -> dict:
     if continuity is None:
         raise ValueError("policy index is missing HANDOFF_CONTINUITY")
     if set(ctx.get("signals", [])) & set(continuity["triggers"].get("signals", [])):
-        # Explicit sibling loading also supports hosts importing this script by path.
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("_upg_project_facts", Path(__file__).with_name("project_facts.py"))
-        if spec is None or spec.loader is None:
-            raise ValueError("project fact recovery helper is unavailable")
-        try:
-            helper = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(helper)
-        except (OSError, ImportError, AttributeError) as exc:
-            raise ValueError("project fact recovery helper cannot load") from exc
-        recovery = helper.recovery_plan(ctx.get("signals", []))
-        if recovery is not None: plan["recovery"] = recovery
+        recovery = _fact_helpers().recovery_plan(ctx.get("signals", []))
+        if recovery is not None:
+            plan["recovery"] = recovery
+    if restriction:
+        if "recovery" not in plan:
+            raise ValueError("project recovery is required but unavailable")
+        plan["recovery"]["constraints"].append(restriction)
     return plan
 
 
@@ -277,30 +345,23 @@ def render_markdown(plan: dict) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--context")
-    ap.add_argument("--operation")
+    ap.add_argument("--context", action=_Once)
+    ap.add_argument("--operation", action=_Once)
     ap.add_argument("--domain", action="append", default=[])
     ap.add_argument("--signal", action="append", default=[])
     ap.add_argument("--profile", action="append", default=[])
     ap.add_argument("--risk", action="append", default=[])
-    ap.add_argument("--project-root", help="read the project binding to resolve field-report obligation")
-    ap.add_argument("--unfinished", action="store_true")
-    ap.add_argument("--audit", action="store_true")
-    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--project-root", action=_Once, help="read project status for continuity, recovery and field reporting")
+    ap.add_argument("--unfinished", action=_Once, nargs=0)
+    ap.add_argument("--audit", action=_Once, nargs=0)
+    ap.add_argument("--json", action=_Once, nargs=0)
     args = ap.parse_args()
     try:
         index = load_index()
         ctx = normalize_context(args)
-        if args.project_root:
-            state = project_status(args.project_root)
-            if state.get("ok"):
-                ctx["field_test_reporting"] = state["field_test_reporting"]
-            elif state.get("reason") == "binding-missing":
-                ctx["field_test_reporting"] = index.get("project_binding", {}).get("field_test_reporting", False)
-            else:
-                raise ValueError("project binding is not healthy: %s" % state.get("reason"))
-        plan = compile_plan(index, ctx)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        state = project_status(args.project_root) if args.project_root else None
+        plan = compile_plan(index, ctx, project_state=state)
+    except (OSError, ValueError, OverflowError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
     if args.json:

@@ -980,7 +980,7 @@
     "release_operation_forces": "audit"
   },
   "schema_version": 1,
-  "source_sha256": "efff7b45161661e094f57df9c8b3e62e252c3081df32a299abbab429fd3df222",
+  "source_sha256": "2fcd1ce30eb3ffcc2d3abbcf38d0e2dfb39e46050e3ceae7f786ff94bc7507bb",
   "structural_integration": {
     "exempt_operations": [
       "release"
@@ -1034,5 +1034,5 @@
       "governance_upgrade"
     ]
   },
-  "version": "3.0.0-rc.21"
+  "version": "3.0.0"
 }

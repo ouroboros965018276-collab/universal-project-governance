@@ -22,6 +22,13 @@ def skill_version(path):
     match = re.search(r'^\s{2}version:\s*["\']?([^"\'\n]+)', text, re.M)
     return match.group(1).strip() if match else None
 
+def current_version(text, *, changelog=False):
+    """Read the first release marker. A previous heading or RC prefix cannot qualify."""
+    pattern = r"^## (\S+)" if changelog else r"\*\*([^\s*]+)"
+    match = re.search(pattern, text, re.M)
+    return match.group(1) if match else None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("root", nargs="?", default=".")
@@ -88,16 +95,16 @@ def main():
     except Exception as exc:
         errors.append("invalid policy-index: %s" % exc)
 
-    for rel in ["AGENTS.md", "MODULE_MAP.md", "PUBLISHING.md", "CONTRIBUTING.md"]:
-        if version not in (root / rel).read_text(encoding="utf-8"):
-            errors.append(rel + " current candidate mismatch")
-
-    readme = (root / "README.md").read_text(encoding="utf-8", errors="replace")
-    if version not in readme:
-        errors.append("README does not mention current version")
+    for rel in ["AGENTS.md", "MODULE_MAP.md", "PUBLISHING.md", "CONTRIBUTING.md", "README.md", "PROJECT_STATE.md"]:
+        if version != current_version((root / rel).read_text(encoding="utf-8")):
+            errors.append(rel + " current version mismatch")
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")
-    if ("## " + version) not in changelog:
-        errors.append("CHANGELOG latest candidate missing")
+    if current_version(changelog, changelog=True) != version:
+        errors.append("CHANGELOG latest version mismatch")
+    audit = json.loads((root / "audits/completion-workflow.audit.json").read_bytes())
+    freeze = json.loads((root / "qualification/FREEZE.json").read_bytes())
+    if audit.get("version") != version or audit.get("qualification_fingerprint") != freeze["qualification_fingerprint"]:
+        errors.append("release audit version or qualification fingerprint mismatch")
 
     obsolete = [
         "RC3_UPGRADE_PLAN.md",

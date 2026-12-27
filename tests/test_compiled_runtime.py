@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 from registration_fixture import change as fixture_change, report_identity, reviewed_report, task_contract, task_progress
 
@@ -35,6 +36,14 @@ def run(*args, cwd=None):
     )
 
 class CompiledRuntimeTests(unittest.TestCase):
+    def test_previous_or_prerelease_version_is_not_a_release_marker(self):
+        spec = importlib.util.spec_from_file_location("validate_repository", ROOT / "tools/validate_repository.py")
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        self.assertEqual(checker.current_version("当前 **3.0.0**。"), "3.0.0")
+        self.assertEqual(checker.current_version("**3.0.0-rc.1**\n**3.0.0**"), "3.0.0-rc.1")
+        self.assertEqual(checker.current_version("## 3.0.0-rc.1\n## 3.0.0", changelog=True), "3.0.0-rc.1")
+
     def test_top_level_installer_prefers_codex_project_target_over_old_skill_copies(self):
         with tempfile.TemporaryDirectory() as td:
             project = pathlib.Path(td)
@@ -45,7 +54,8 @@ class CompiledRuntimeTests(unittest.TestCase):
             (stale / "SKILL.md").write_text("stale copy\n", encoding="utf-8")
             (installed / "SKILL.md").write_text("current Codex install\n", encoding="utf-8")
 
-            self.assertEqual(UPG.find_installed(project), installed.resolve())
+            with patch.object(UPG, "_installed_copies", side_effect=AssertionError("recursive scan")):
+                self.assertEqual(UPG.find_installed(project), installed.resolve())
 
     def test_top_level_installer_does_not_treat_old_copy_as_codex_install(self):
         with tempfile.TemporaryDirectory() as td:
@@ -748,6 +758,17 @@ class CompiledRuntimeTests(unittest.TestCase):
             self.assertNotEqual(cp.returncode, 0)
             self.assertIn("G007", cp.stderr)
 
+    def test_package_rejects_external_namesake_and_in_place_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            other = pathlib.Path(td) / RUNTIME.name
+            other.mkdir()
+            rejected = run("tools/package_release.py", other, "--output-dir", td)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("canonical repository runtime", rejected.stderr)
+            rejected = run("tools/package_release.py", RUNTIME, "--output-dir", RUNTIME / "dist")
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("outside the runtime", rejected.stderr)
+
     def test_deterministic_package(self):
         with tempfile.TemporaryDirectory() as td:
             first = pathlib.Path(td) / "first"
@@ -758,20 +779,40 @@ class CompiledRuntimeTests(unittest.TestCase):
                 "--output-dir",
                 first,
             )
-            cp2 = run(
-                "tools/package_release.py",
-                "universal-project-governance",
-                "--output-dir",
-                second,
-            )
+            # An installed package named 'compiler' must not supersede the repository compiler.
+            other = pathlib.Path(td) / "compiler"
+            other.mkdir()
+            (other / "__init__.py").write_text("raise AssertionError('foreign compiler')", encoding="utf-8")
+            with patch.dict(os.environ, PYTHONPATH=td):
+                cp2 = run("tools/package_release.py", RUNTIME, "--output-dir", second)
             self.assertEqual(cp1.returncode, 0, cp1.stdout + cp1.stderr)
             self.assertEqual(cp2.returncode, 0, cp2.stdout + cp2.stderr)
             z1 = next(first.glob("*.zip"))
             z2 = next(second.glob("*.zip"))
+            version = json.loads((RUNTIME / "policy-index.json").read_bytes())["version"]
+            self.assertEqual(z1.name, RUNTIME.name + "-v" + version + ".zip")
+            digest = hashlib.sha256(z1.read_bytes()).hexdigest()
+            self.assertEqual(z1.with_suffix(".zip.sha256").read_bytes(),
+                             (digest + "  " + z1.name + "\n").encode("ascii"))
+            manifest = "integrity/manifest.json"
+            expected = set(json.loads((RUNTIME / manifest).read_bytes())["files"]) | {manifest}
+            with zipfile.ZipFile(z1) as archive:
+                self.assertEqual(archive.namelist(), sorted(RUNTIME.name + "/" + p for p in expected))
+                for path in expected:
+                    self.assertEqual(archive.read(RUNTIME.name + "/" + path), (RUNTIME / path).read_bytes())
             self.assertEqual(
                 hashlib.sha256(z1.read_bytes()).hexdigest(),
                 hashlib.sha256(z2.read_bytes()).hexdigest(),
             )
+            sidecar = z2.with_suffix(".zip.sha256")
+            sidecar.unlink()
+            self.assertEqual(run("tools/package_release.py", RUNTIME, "--output-dir", second).returncode, 0)
+            self.assertEqual(sidecar.read_bytes(), z1.with_suffix(".zip.sha256").read_bytes())
+            sidecar.write_bytes(b"conflict")
+            z2.unlink()
+            self.assertNotEqual(run("tools/package_release.py", RUNTIME, "--output-dir", second).returncode, 0)
+            self.assertFalse(z2.exists())
+            self.assertEqual(sidecar.read_bytes(), b"conflict")
 
     def test_local_bytecode_residue_does_not_fail_the_bundle_check(self):
         with tempfile.TemporaryDirectory() as td:

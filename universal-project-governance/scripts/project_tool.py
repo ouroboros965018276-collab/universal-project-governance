@@ -22,7 +22,7 @@ import process_guard as guards
 ROOT = Path(__file__).resolve().parents[1]
 _locks = threading.local()
 CONTROLLED_GUARDS = frozenset({".upg-writer.guard", ".upg-worker.guard", ".upg-validation.guard", ".upg-checkpoint.guard", ".upg-supervisor.guard", ".upg-session.guard"})
-WORKFLOW_STATE = frozenset({"observed_at", "last_outcome", "outcome_receipts", "completion_baseline", "task_state", "review_paths"})
+WORKFLOW_STATE = frozenset({"observed_at", "last_outcome", "outcome_receipts", "completion_baseline", "task_state", "review_paths", "review_sources"})
 
 def serialized(fn):
     @functools.wraps(fn)
@@ -307,6 +307,25 @@ def _transient_binding_errors(value):
 def ledger_default(epoch=0, next_sequence=1):
     return {"schema_version": 1, "runtime_version": index()["version"], "epoch": epoch, "next_sequence": next_sequence, "reports": []}
 
+
+def _ledger_position(ledger):
+    """Validate history before status or adoption. Older ledgers may lack counters."""
+    if (not isinstance(ledger, dict) or type(ledger.get("schema_version")) is not int
+            or ledger["schema_version"] != 1 or not isinstance(ledger.get("reports"), list)):
+        raise ValueError("field report ledger is invalid")
+    last = 0
+    for report in ledger["reports"]:
+        sequence = report.get("sequence") if isinstance(report, dict) else None
+        if type(sequence) is not int or sequence <= last:
+            raise ValueError("invalid ledger sequence/epoch; reconcile preserved evidence before writing")
+        last = sequence
+    epoch = ledger.get("epoch", 0)
+    following = ledger.get("next_sequence", last + 1)
+    if type(epoch) is not int or epoch < 0 or type(following) is not int or following <= last:
+        raise ValueError("invalid ledger sequence/epoch; reconcile preserved evidence before writing")
+    return epoch, following
+
+
 @serialized
 def ensure(project, field_test_reporting=None):
     cfg = config()
@@ -315,7 +334,7 @@ def ensure(project, field_test_reporting=None):
     binding_path = resolve(project, cfg["binding_file"])
     report_path = resolve(project, cfg["field_report_file"])
     current = None
-    origin = _project_origin(project)
+    origin = None
     if binding_path.exists():
         current = load_json(binding_path)
         origin = current.get("project_origin", "existing") if isinstance(current, dict) else "existing"
@@ -340,22 +359,21 @@ def ensure(project, field_test_reporting=None):
         else bool(cfg["field_test_reporting"])
     )
 
-    binding = expected_binding(origin, reporting)
+    binding = expected_binding(_project_origin(project) if current is None else origin, reporting)
     if isinstance(current, dict):
-        for key in ["active_workflow", "latest_change", "previous_change", "export_receipt", "current_state", "current_state_sequence", "git_checkpoint", "completion_review_pending"]:
+        for key in ["active_workflow", "latest_change", "previous_change", "export_receipt", "current_state", "current_state_sequence", "completion_review_pending"]:
             if key in current:
                 binding[key] = current[key]
     # Add optional capability defaults without changing any existing choice or
     # transient recovery metadata during in-place runtime upgrades.
-    defaults = expected_binding(origin, reporting)["git_checkpoint"]
-    merged = defaults
-    merged.update(binding.get("git_checkpoint", {}))
-    binding["git_checkpoint"] = merged
+    if current is not None and "git_checkpoint" in current:
+        binding["git_checkpoint"].update(current["git_checkpoint"])
     errors = validate_binding(binding)
     if errors:
         raise ValueError("; ".join(errors))
     if not reporting:
-        write_json_atomic(binding_path, binding)
+        if binding != current:
+            write_json_atomic(binding_path, binding)
         return {
             "binding": str(binding_path),
             "field_test_reporting": False,
@@ -363,16 +381,14 @@ def ensure(project, field_test_reporting=None):
             "report_count": 0,
         }
 
+    previous_ledger = None
     if report_path.exists():
-        ledger = load_json(report_path)
-        if not isinstance(ledger, dict) or ledger.get("schema_version") != 1 or not isinstance(ledger.get("reports"), list):
-            raise ValueError("field report ledger is invalid")
-        ledger["runtime_version"] = index()["version"]
-        ledger.setdefault("epoch", 0)
-        ledger.setdefault("next_sequence", max([x.get("sequence", 0) for x in ledger["reports"] if isinstance(x, dict)] or [0]) + 1)
-        sequences = [x.get("sequence") for x in ledger["reports"] if isinstance(x, dict)]
-        if any(type(n) is not int or n < 1 for n in sequences) or type(ledger["epoch"]) is not int or ledger["epoch"] < 0 or type(ledger["next_sequence"]) is not int or ledger["next_sequence"] <= max(sequences or [0]):
-            raise ValueError("invalid ledger sequence/epoch; reconcile preserved evidence before writing")
+        previous_ledger = load_json(report_path)
+        epoch, following = _ledger_position(previous_ledger)
+        ledger = dict(previous_ledger, runtime_version=binding["runtime_version"], epoch=epoch, next_sequence=following)
+    elif existing_reporting is True:
+        # The binding can lag a committed report. Only first opt-in may seed an empty ledger.
+        raise ValueError("field-report-ledger-missing: restore the original field report ledger before continuing")
     else:
         latest = current.get("latest_change", {}) if isinstance(current, dict) else {}
         if not isinstance(latest, dict):
@@ -385,8 +401,12 @@ def ensure(project, field_test_reporting=None):
             raise ValueError("latest completion sequence/epoch is invalid; reconcile preserved project state before enabling reporting")
         latest_sequence = max(latest_sequence, active_sequence, binding.get("current_state_sequence", 0))
         ledger = ledger_default(epoch=latest_epoch, next_sequence=latest_sequence + 1)
-    write_json_atomic(report_path, ledger)
-    write_json_atomic(binding_path, binding)
+    # A routine ensure (including preflight for rejected submissions) keeps
+    # original bytes and timestamps. Avoid needless fsyncs on large ledgers.
+    if ledger != previous_ledger:
+        write_json_atomic(report_path, ledger)
+    if binding != current:
+        write_json_atomic(binding_path, binding)
     return {
         "binding": str(binding_path),
         "field_test_reporting": True,
@@ -448,8 +468,10 @@ def status(project, *, _ledger_maintenance=False):
         report_path = resolve(project, cfg["field_report_file"])
         if not report_path.is_file():
             return {"ok": False, "reason": "field-report-ledger-missing"}
-        ledger = load_json(report_path)
-        if not isinstance(ledger, dict) or not isinstance(ledger.get("reports"), list):
+        try:
+            ledger = load_json(report_path)
+            _ledger_position(ledger)
+        except ValueError:
             return {"ok": False, "reason": "field-report-ledger-invalid"}
         report_count = len(ledger["reports"])
         pending_outcome = _pending_outcome(binding, ledger["reports"])
@@ -489,13 +511,25 @@ def status(project, *, _ledger_maintenance=False):
         pending_review = None
         if git_state.get("result", {}).get("reason") == "validated-source-drift":
             git_pending = bool(git_state.get("journal"))
+    # Report the first actionable blocker and retain all diagnostics. A stale
+    # reference must never hide a transaction that still needs exact replay.
+    problems = {}
+    if pending_outcome:
+        problems["checkpoint-unreconciled"] = ["ledger commit newer than binding checkpoint; retry the original report/finish input"]
+    reviewed_drift = (pending_review and not git_state.get("journal")
+                      and git_state.get("result", {}).get("reason") == "validated-source-drift")
+    if git_pending and not reviewed_drift:
+        problems["git-checkpoint-pending"] = ["Git checkpoint requires reconciliation; retry its original finish input"]
+    if watcher_pending:
+        problems["git-watcher-pending"] = ["Git observer startup is unconfirmed, blocked, or its heartbeat is stale; inspect git-watch status before claiming automatic saving"]
+    if pending_review and not git_state.get("journal"):
+        problems["completion-review-pending"] = ["Historical completion preserved after later source drift; begin a new workflow and review the pending paths before normal completion"]
+    if state_errors:
+        problems["current-state-drift"] = state_errors
     return {
-        "ok": not state_errors and not pending_outcome and not git_pending and not watcher_pending and not pending_review,
-        **({"reason": "git-watcher-pending", "errors": ["Git observer startup is unconfirmed, blocked, or its heartbeat is stale; inspect git-watch status before claiming automatic saving"]} if watcher_pending else {}),
-        **({"reason": "git-checkpoint-pending", "errors": ["Git checkpoint requires reconciliation; retry its original finish input"]} if git_pending else {}),
-        **({"reason": "checkpoint-unreconciled", "errors": ["ledger commit newer than binding checkpoint; retry the original report/finish input"]} if pending_outcome else {}),
-        **({"reason": "current-state-drift", "errors": state_errors} if state_errors else {}),
-        **({"reason": "completion-review-pending", "errors": ["Historical completion preserved after later source drift; begin a new workflow and review the pending paths before normal completion"]} if pending_review and not git_state.get("journal") else {}),
+        "ok": not problems,
+        **({"reason": next(iter(problems)), "errors": [msg for group in problems.values() for msg in group]}
+           if problems else {}),
         "runtime_version": index()["version"],
         "binding_runtime_version": binding.get("runtime_version"),
         "field_test_reporting": reporting,
@@ -759,7 +793,7 @@ def _reconcile_completion(project, entry, review_recovery=None):
         if len(receipts) >= int(config()["max_reports"]):
             raise ValueError("workflow checkpoint receipts full; finish or explicitly split the scoped workflow")
         from completion_review import retain_scope
-        retain_scope(active, entry)
+        retain_scope(active, entry, track_evidence=not binding.get("git_checkpoint", {}).get("enabled"))
         receipts[key] = {"event_id": entry["event_id"], "payload_sha256": payload_sha256}
         last = active.get("last_outcome", {})
         if entry["sequence"] >= last.get("sequence", 0):
@@ -1007,7 +1041,8 @@ def _publish_outcome(project, payload, ensured, binding, *, require_active):
         # facts and current plan, before either durable write.
         from completion_review import retain_scope
         pending = binding.get("completion_review_pending", {}).get("paths", [])
-        retain_scope(dict(active or {}), entry, root, pending)
+        retain_scope(dict(active or {}), entry, root, pending,
+                     track_evidence=not binding.get("git_checkpoint", {}).get("enabled"))
     verify_completion(root, entry, binding)
     if task_state is not None:
         verify_evidence(root, entry)

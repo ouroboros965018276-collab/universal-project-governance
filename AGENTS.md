@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Current candidate: **3.0.0-rc.21 — Review Across Stages**.
+Engineering release **3.0.0**.
 
 ## First modifying activation
 

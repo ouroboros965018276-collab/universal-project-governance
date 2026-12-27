@@ -31,6 +31,46 @@ def _earlier_paths(active):
     return set(active.get("review_paths", [])) | set(active.get("last_outcome", {}).get("changed_files", []))
 
 
+def _stage_sources(entry):
+    """Only successful results and accepted criteria carry verified file identities."""
+    progress = entry.get("task_progress", {})
+    proofs = [row for row in progress.get("results", []) if row["status"] == "passed"]
+    proofs.extend(progress.get("acceptance", []))
+    return {item["path"]: item for proof in proofs for item in proof.get("sources", [])}
+
+
+def _prior_sources(active):
+    """Keep observations distinct from edits. Older workflows expose only their last proofs."""
+    from task_lifecycle import schema
+    from state_tool import validate_node
+    if "review_sources" not in active:
+        last = active.get("last_outcome", {})
+        if "task_contract" not in active or "task_progress" not in last:
+            return {}
+        if validate_node(last["task_progress"], schema("task_progress")):
+            raise ValueError("invalid earlier task evidence")
+        return _stage_sources(last)
+    files = active["review_sources"]
+    if validate_node(files, schema("completion_review")["properties"]["files"]):
+        raise ValueError("invalid retained review sources")
+    sources = {item["path"]: item for item in files}
+    if len(sources) != len(files):
+        raise ValueError("conflicting retained review sources")
+    return sources
+
+
+def _changed_evidence(root, binding, recovery=None):
+    """A non-Git review may detect changed inputs, never infer who changed them."""
+    if binding.get("git_checkpoint", {}).get("enabled"):
+        return set()
+    prior = _prior_sources(binding.get("active_workflow") or {})
+    # A ledger-only completion can contain additional sources first seen at finish.
+    final = _stage_sources(recovery) if recovery else {}
+    current = capture_sources(root, sorted(set(prior) | set(final)))
+    return {path for observations in (prior, final) for path, item in observations.items()
+            if current[path] != _identity(item)}
+
+
 def _check_report_capacity(entry, paths):
     """Estimate the final entry without modifying or publishing any evidence."""
     # A deleted path may return. Budget a full digest and mode for every path.
@@ -60,7 +100,7 @@ def _check_report_capacity(entry, paths):
         raise ValueError("completion review file identities and metadata exceed report capacity; split the work before advancing")
 
 
-def retain_scope(active, payload, root=None, pending=()):
+def retain_scope(active, payload, root=None, pending=(), *, track_evidence=True):
     """A later stage cannot erase an earlier edit, even after a revert or without Git."""
     if root is not None:
         for path in payload["changed_files"]:
@@ -73,13 +113,25 @@ def retain_scope(active, payload, root=None, pending=()):
                 raise ValueError("stage review path must be a regular file or deleted file")
     paths = _earlier_paths(active)
     paths.update(payload["changed_files"])
-    if len(paths) > MAX_FILES or len(json.dumps(sorted(paths), ensure_ascii=False).encode("utf-8")) > 16384:
+    sources = {}
+    if track_evidence and "task_contract" in active:
+        # Reconciliation must reproduce the same state after a ledger-first crash.
+        # Compare receipts here, never recapture the old bytes from the live tree.
+        sources = _prior_sources(active)
+        for path, item in _stage_sources(payload).items():
+            if sources.setdefault(path, item) != item:
+                paths.add(path)
+        sources = {p: item for p, item in sources.items() if p not in paths}
+    known = paths.union(sources)
+    if len(known) > MAX_FILES or len(json.dumps(sorted(known), ensure_ascii=False).encode("utf-8")) > 16384:
         raise ValueError("completion review cumulative scope exceeds its bounded limit")
-    if len({_key(path) for path in paths}) != len(paths):
+    if len({_key(path) for path in known}) != len(known):
         raise ValueError("completion review contains conflicting path spellings")
     if root is not None:
         _check_report_capacity(payload, paths.union(pending))
     active["review_paths"] = sorted(paths)
+    if sources or "review_sources" in active:
+        active["review_sources"] = [sources[p] for p in sorted(sources)]
 
 
 def capture_sources(root, paths):
@@ -124,10 +176,13 @@ def capture_sources(root, paths):
     return result
 
 
+def _identity(item):
+    return [item["sha256"], item["executable"]] if item["sha256"] is not None else None
+
+
 def declared_sources(payload):
     """Read the receipt's expected state without claiming it is still current."""
-    return {item["path"]: ([item["sha256"], item["executable"]] if item["sha256"] is not None else None)
-            for item in payload["completion_review"]["files"]}
+    return {item["path"]: _identity(item) for item in payload["completion_review"]["files"]}
 
 
 def capture_baseline(root, snapshot):
@@ -217,6 +272,7 @@ def _observed_git_changes(root, binding, payload):
 def recovery_paths(root, binding, payload):
     """Bound the fresh-review obligation after a historical publication drifted."""
     paths = set(payload["changed_files"])
+    paths.update(_changed_evidence(root, binding, payload))
     from git_checkpoint import CheckpointError
     try:
         paths.update(_observed_git_changes(root, binding, payload) or ())
@@ -269,7 +325,7 @@ def review_scope(root, binding, payload):
     """Combine known obligations without attributing unobserved edits to the actor."""
     active = binding.get("active_workflow") or {}
     pending = set((binding.get("completion_review_pending") or {}).get("paths", []))
-    earlier = _earlier_paths(active)
+    earlier = _earlier_paths(active) | _changed_evidence(root, binding)
     changed = _observed_git_changes(root, binding, payload)
     return pending, earlier, changed
 

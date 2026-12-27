@@ -4,9 +4,9 @@
     "documentation corrections that do not change frozen semantics",
     "external adapter instances/configuration that satisfy the frozen adapter contract"
   ],
-  "behavioral_fingerprint": "sha256:f8859bc1a3ea614fdd8c9a21c79016fdbfed5ed830b8a6b634fe12ccf788d0c6",
-  "compiler_sha256": "sha256:326ec267092bcecadfbe42ba51ba3bd9559524f294bc127e38dc77df8f4a882e",
-  "deployment_sha256": "sha256:716b4348dc21f15cc35d349e2da717195a20d053a265573ed267ee1fcab8bacf",
+  "behavioral_fingerprint": "sha256:15b798df87e9c0bbf74c8604425bacec0e22c61b36d218dcaf6b30794d108542",
+  "compiler_sha256": "sha256:239b5dc6d0ad6361c5633f210a48d4f2f6f3a8d00168fae4f879dcc366a8a75a",
+  "deployment_sha256": "sha256:bfde876296f1e40a9b8219ce309128c014519d4466986109b65b2da30b8cb666",
   "evaluator_sha256": "sha256:dd42a21743505c1c715b0443a5da5bd11e5051133a10100f92df374eb91b7138",
   "fixture_set_sha256": "sha256:db2a84411c9e7303a0a7718b62cfee34bee799be1176ddb45d0d99641b358852",
   "freeze_invalidation": "Any change to a frozen surface requires a new qualification fingerprint and invalidates unfinished/claimed evidence under the prior fingerprint.",
@@ -31,13 +31,13 @@
     "qualification/analyze.py",
     "qualification/round_manifest.py"
   ],
-  "governance_model_sha256": "sha256:962d20b0162194a327b23af1c0a119e1fd8cdf328e48fb40efe6730df1142fa9",
+  "governance_model_sha256": "sha256:1d29c88c9428a2e37197638202d8a8a7429109d2ba068a83685fbbb4f56f3293",
   "hash_algorithm_revision": "repo-relative-posix-v2",
-  "qualification_fingerprint": "sha256:53b1a5c736504d4ed96644005c3f12167d38a146036cffd22fe094c503475f60",
+  "qualification_fingerprint": "sha256:014d8b153da3ec086039a69ea4194b9964262871cb4924741706bb832227e1b3",
   "qualification_protocol_sha256": "sha256:0552be93a1fdf46d922170d54efac3e98d14672cb8135e9061dc468d53f164dd",
   "runner_sha256": "sha256:9515ff9a08272eac39eba0fc59bc59fbc5134ba6b205fa249e6e377650ce2359",
-  "runtime_tree_sha256": "sha256:e5ff79ff65813dcd6de6395b60b4f16ada22536e84cc759055fbd1283c55cac7",
+  "runtime_tree_sha256": "sha256:bfa2c2e70255b1d19b197d4e7f801f9e8bfcc6294e42fd9cc4aa0a6c98cc3586",
   "schema_version": 3,
   "state": "real-agent-test-freeze",
-  "version": "3.0.0-rc.21"
+  "version": "3.0.0"
 }

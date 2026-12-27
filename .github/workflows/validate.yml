@@ -1,4 +1,4 @@
-name: validate-pre-release
+name: validate-release
 
 on:
   push:
@@ -12,7 +12,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 
 concurrency:
-  group: validate-pre-release-${{ github.ref }}
+  group: validate-release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

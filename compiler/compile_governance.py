@@ -83,7 +83,9 @@ def render_skill(src: Path, model: dict) -> str:
     template = (src / "templates" / "SKILL.template.md").read_text(encoding="utf-8")
     hot = "\n".join("%d. **%s** — %s" % (i + 1, item["id"], item["statement"]) for i, item in enumerate(model["hot_path"]))
     guidance = "\n\n".join("**%s** — %s" % (item["id"], item["statement"]) for item in groups)
-    return (template.replace("{{VERSION}}", model["version"]).replace("{{HOT_PATH}}", hot)
+    version = model["version"]
+    maturity = "release-candidate" if "-" in version.split("+")[0] else "engineering-release"
+    return (template.replace("{{VERSION}}", version).replace("{{MATURITY}}", maturity).replace("{{HOT_PATH}}", hot)
             .replace("{{EXECUTION_GUIDANCE}}", guidance))
 
 

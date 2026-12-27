@@ -1,11 +1,11 @@
 ---
 name: universal-project-governance
-description: Govern maintained projects; exclude read-only Q&A and unrelated one-offs.
+description: Use for maintained project changes from intake through final review and audit. Plan, fix, test, resume interrupted work or release code, data, docs and other deliverables. 项目修改、测试、接手恢复与交付审计。Skip read-only Q&A and unrelated one-offs.
 license: Apache-2.0
 compatibility: Core needs no runtime; optional helpers need Python 3.8+.
 metadata:
-  version: "3.0.0-rc.21"
-  maturity: "release-candidate"
+  version: "3.0.0"
+  maturity: "engineering-release"
 ---
 
 # Universal Project Governance
@@ -31,7 +31,7 @@ First edit: resolve installed Skill; `scripts/project_tool.py ensure <root>` if 
 
 **task_scoped_reading** — Honor required reads; discover existing paths/anchors via indexes or bounded search before batching. Writable paths may be planned additions; listings/links alone are not read obligations. Trace implementations/contracts/consumers/tests; expand for dependencies, failures, stale/conflicting evidence or coverage gaps. Defer unrelated material. Recover interrupted/stale/contradictory state from project evidence. Indexes/labels/read budgets never prove coverage; unknowns stay unknown.
 
-Keep Skill loaded; plans are not standalone. Verified Python 3.8+: `scripts/plan_governance.py --project-root <root> --context <context.json>` checks context/binding/report health; obey its mode/scope guard/closures/evidence/report/handoff obligations. Windows: resolve `py -3` or its executable, never assume `python3`. No helpers: `policy-index.json` operations/domains/signals, dependencies and risk/report rules. Unknown optional profiles retain universal rules; observable risk, not confidence; missing facts unassessed.
+Keep Skill loaded. With verified Python 3.8+ run `scripts/plan_governance.py --project-root <root> --operation edit --domain code` (adapt operation/domain or use `--context <context.json>`). Check warnings, match active work to the request and recover before writing. Follow mode, scope, closure, evidence, reporting and handoff. Windows: resolve `py -3` or its executable. Without helpers use `policy-index.json` operations/domains/signals, dependencies and risk/report rules. Unknown profiles retain universal rules. Base risk on observations and leave missing facts unassessed.
 
 Batch independent checks. After-state hashes: verified actual-byte receipts or still-current reads. Reread stale/missing evidence, later edits, failed checks or required inspection; cached bytes require matching source/tool/context identities.
 

@@ -1,47 +1,102 @@
 #!/usr/bin/env python3
 """Build a deterministic ZIP from the compiler-verified installable runtime."""
 from __future__ import annotations
-import argparse,hashlib,os,re,subprocess,sys,zipfile
+import argparse
+import hashlib
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import zipfile
 
-ZIP_TIME=(1980,1,1,0,0,0)
+REPO = Path(__file__).resolve().parents[1]
+RUNTIME = REPO / "universal-project-governance"
+sys.path.insert(0, str(REPO / "compiler"))
+from compile_governance import compare_dirs, compile_runtime
 
-def run(cmd,root):
-    cp=subprocess.run(cmd,cwd=str(root),text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=False,env={**os.environ,"PYTHONDONTWRITEBYTECODE":"1"})
-    if cp.returncode!=0: raise RuntimeError(cp.stdout+cp.stderr)
 
-def version(skill):
-    m=re.search(r'^\s{2}version:\s*["\']?([^"\'\n]+)',(skill/"SKILL.md").read_text(encoding="utf-8"),re.M)
-    if not m: raise ValueError("metadata.version missing")
-    return m.group(1).strip()
+def run(*args):
+    subprocess.run([sys.executable, "-B", *map(str, args)], cwd=str(REPO), check=True,
+                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
 
-def make_zip(skill,out):
-    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as zf:
-        for p in sorted((x for x in skill.rglob("*") if x.is_file() and "__pycache__" not in x.parts and x.suffix not in {".pyc",".pyo"}), key=lambda x: x.relative_to(skill).as_posix()):
-            rel=p.relative_to(skill).as_posix()
-            info=zipfile.ZipInfo(skill.name+"/"+rel,date_time=ZIP_TIME)
-            info.compress_type=zipfile.ZIP_DEFLATED; info.create_system=3
-            info.external_attr=(0o100755 if rel.startswith("scripts/") and p.suffix==".py" else 0o100644)<<16
-            zf.writestr(info,p.read_bytes(),compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
+
+def write_archive(skill, output):
+    """Package only the verified compiler output, with portable names and modes."""
+    with zipfile.ZipFile(output, "w") as archive:
+        files = (p for p in skill.rglob("*") if p.is_file())
+        for path in sorted(files, key=lambda p: p.relative_to(skill).as_posix()):
+            relative = path.relative_to(skill).as_posix()
+            entry = zipfile.ZipInfo(skill.name + "/" + relative, date_time=(1980, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            script = relative.startswith("scripts/") and path.suffix == ".py"
+            entry.external_attr = (0o100755 if script else 0o100644) << 16
+            archive.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+
+
+def publish(files, output):
+    """Never overwrite an existing release. An interrupted matching pair can be completed."""
+    pending = []
+    for staged in files:
+        target = output / staged.name
+        if os.path.lexists(target):
+            if target.is_symlink() or not target.is_file() or target.read_bytes() != staged.read_bytes():
+                raise ValueError("conflicting release file: %s" % target)
+        else:
+            pending.append((staged, target))
+    for staged, target in pending:
+        # Staging is on the destination volume. Linking creates the name exclusively.
+        os.link(staged, target)
+    for staged in files:
+        if (output / staged.name).read_bytes() != staged.read_bytes():
+            raise ValueError("published release differs from staged bytes")
+
+
+def build(skill, output):
+    if skill.resolve() != RUNTIME or getattr(RUNTIME.lstat(), "st_file_attributes", 0) & 0x400:
+        raise ValueError("package the canonical repository runtime only")
+    output = output.resolve()
+    if RUNTIME == output or RUNTIME in output.parents:
+        raise ValueError("release output must be outside the runtime")
+    with tempfile.TemporaryDirectory() as work:
+        staged = Path(work) / RUNTIME.name
+        compile_runtime(REPO, staged)
+        run(staged / "scripts/validate_integrity.py", RUNTIME)
+        errors = compare_dirs(staged, RUNTIME)
+        if errors:
+            raise ValueError("\n".join(errors))
+        run("tools/governance_lint.py", ".")
+        run("tools/validate_skill_bundle.py", staged)
+        version = json.loads((staged / "policy-index.json").read_bytes())["version"]
+        name = "%s-v%s.zip" % (staged.name, version)
+        if Path(name).name != name or "\\" in name:
+            raise ValueError("invalid version for archive")
+        output.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=str(output)) as publishing:
+            archive = Path(publishing) / name
+            write_archive(staged, archive)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            checksum = archive.with_suffix(".zip.sha256")
+            checksum.write_bytes(("%s  %s\n" % (digest, name)).encode("ascii"))
+            publish((archive, checksum), output)
+    print("archive: %s" % (output / name))
+    print("sha256:  %s" % digest)
+    print("checksum: %s" % (output / checksum.name))
+
 
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument("skill",nargs="?",default="universal-project-governance"); ap.add_argument("--output-dir",default="dist"); args=ap.parse_args()
-    repo=Path.cwd().resolve(); skill=(repo/args.skill).resolve() if not Path(args.skill).is_absolute() else Path(args.skill).resolve()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("skill", nargs="?", default=str(RUNTIME), type=Path)
+    parser.add_argument("--output-dir", default="dist", type=Path)
+    args = parser.parse_args()
     try:
-        run([sys.executable,"compiler/compile_governance.py","--check"],repo)
-        run([sys.executable,"tools/governance_lint.py","."],repo)
-        run([sys.executable,"tools/validate_skill_bundle.py",skill.name],repo)
-        run([sys.executable,str(skill/"scripts/validate_integrity.py"),str(skill)],repo)
-        ver=version(skill)
-        outdir=Path(args.output_dir); outdir=outdir if outdir.is_absolute() else repo/outdir; outdir.mkdir(parents=True,exist_ok=True)
-        archive=outdir/("%s-v%s.zip" % (skill.name,ver)); checksum=Path(str(archive)+".sha256")
-        make_zip(skill,archive)
-        digest=hashlib.sha256(archive.read_bytes()).hexdigest()
-        checksum.write_text("%s  %s\n" % (digest,archive.name),encoding="utf-8")
-        print("archive: %s" % archive); print("sha256:  %s" % digest); print("checksum: %s" % checksum)
-    except Exception as exc:
-        print("error: %s" % exc,file=sys.stderr); return 1
+        build(args.skill, args.output_dir)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 1
     return 0
 
-if __name__=="__main__":
+
+if __name__ == "__main__":
     raise SystemExit(main())

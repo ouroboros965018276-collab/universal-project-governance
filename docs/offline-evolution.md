@@ -1,6 +1,6 @@
 # 离线治理演化
 
-当前候选与安装状态见[项目状态](../PROJECT_STATE.md)。`evolution/` 是仓库内的开发工具，需要 Python 3.10+；已安装 Skill 不依赖模型后端。规范治理源码位于 `governance-src/`，生成包不接受手改。
+当前版本与安装状态见[项目状态](../PROJECT_STATE.md)。`evolution/` 是仓库内的开发工具，需要 Python 3.10+；已安装 Skill 不依赖模型后端。规范治理源码位于 `governance-src/`，生成包不接受手改。
 
 ## 当前职责
 

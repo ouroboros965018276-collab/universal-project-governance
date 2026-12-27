@@ -1,6 +1,6 @@
 # 通用项目治理 UPG
 
-当前候选：**3.0.0-rc.21 — Review Across Stages**。版本以[生成清单](universal-project-governance/VERSION.md)为准，发布、安装和验证状态见[项目状态](PROJECT_STATE.md)。
+工程发布版 **3.0.0**。版本以[生成清单](universal-project-governance/VERSION.md)为准，发布、安装和验证状态见[项目状态](PROJECT_STATE.md)。
 
 UPG 帮助不同 Agent 和工程师持续维护同一个项目：依据当前事实定位任务，在正确层次完成关联改动，处理受影响的重复实现、过时内容和技术债，留下可验证、可继续接手的状态。软件、数据、研究、内容、设计和混合项目使用同一治理内核；具体工具能力须由宿主实际验收。
 
@@ -16,6 +16,8 @@ UPG 帮助不同 Agent 和工程师持续维护同一个项目：依据当前事
 | 来源与许可登记 | 固定所参考概念、文件身份和许可范围 | 说明适配依据，避免把外部文本当作另一套运行规则 |
 
 ## 开始使用
+
+Codex 发现 Skill 后仍需按任务选择。对需要确定加载的交接，直接在任务中写 `$universal-project-governance`，或在已有项目约定中指明修改任务使用本技能。安装器不写全局配置。[宿主说明](https://developers.openai.com/codex/skills/)解释了初始列表和显式调用。加载后先核对活动任务，跟踪任务通过 `finish` 校验并结束。无助手或局部非跟踪任务由执行者记录审查依据。
 
 从仓库安装并检查项目绑定：
 
@@ -64,6 +66,6 @@ python upg.py remove --project /path/to/project --agent codex --yes
 
 ## 有效性边界
 
-当前版本是候选，**不是 Stable**。工程测试、安装通过、短文或较小 diff 都不证明真实净收益。[当前审计](audits/completion-workflow.audit.json)记录本次适配与工程验证；它不能代替独立模型比较。此前 OCR 报告处置保留在[原审计](audits/rc20-ocr-report.audit.json)，不改写成新版本成功。
+工程发布号以 Git 标签锁定。跨模型 Stable 资格独立评估，当前未评定。[当前审计](audits/completion-workflow.audit.json)记录本次适配与工程验证；它不能代替独立模型比较。此前 OCR 报告处置保留在[原审计](audits/rc20-ocr-report.audit.json)，不改写成新版本成功。
 
 正式资格与锁定试验状态统一见[项目状态](PROJECT_STATE.md)。实际模型、工具、任务质量、清理、安全和交接收益必须在相同条件下比较，并计入 token、耗时、工具输出、重试及后续维护成本；严重失败不能用其他高分抵消。本次升级不增加付费实测。

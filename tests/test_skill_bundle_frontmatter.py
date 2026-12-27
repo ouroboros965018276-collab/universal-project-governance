@@ -27,6 +27,12 @@ def document(description="Safe generated description", compatibility="Python 3.8
 
 
 class SkillBundleFrontmatterTests(unittest.TestCase):
+    def test_repeated_runtime_identity_is_ambiguous_even_when_values_match(self):
+        for line in ("name: universal-project-governance", "metadata:", '  version: "3.0.0-rc.19"'):
+            with self.subTest(field=line):
+                text = document().replace(line, line + "\n" + line)
+                self.assertTrue(any("duplicate" in e for e in BUNDLE.frontmatter(text)[1]))
+
     def test_real_ci_unquoted_mapping_indicator_is_rejected(self):
         data, errors = BUNDLE.frontmatter(document(BAD_DESCRIPTION))
         self.assertNotIn("description", data)

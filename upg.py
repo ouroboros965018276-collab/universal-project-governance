@@ -31,28 +31,17 @@ def run(command, cwd):
 
 def _installed_copies(project):
     project = Path(project).resolve()
-    candidates = sorted(project.glob(".*"))
-    found = []
-    for root in candidates:
-        if not root.is_dir():
-            continue
-        for skill in root.glob("**/%s/SKILL.md" % SKILL_NAME):
-            if skill.parent not in found:
-                found.append(skill.parent)
-    direct = list(project.glob("**/%s/SKILL.md" % SKILL_NAME))
-    for skill in direct:
-        if skill.parent not in found:
-            found.append(skill.parent)
-    return found
+    # pathlib includes dot-directories. One pass suffices for rollback inventory.
+    return sorted(skill.parent for skill in project.rglob(SKILL_NAME + "/SKILL.md"))
 
 def find_installed(project, agent="codex"):
     project = Path(project).resolve()
-    copies = _installed_copies(project)
     if agent == "codex":
         # The Skills CLI's project-scoped Codex destination is canonical. Never
         # select a lexically earlier backup or another agent's nested copy.
         canonical = project / ".agents" / "skills" / SKILL_NAME
         return canonical if (canonical / "SKILL.md").is_file() else None
+    copies = _installed_copies(project)
     if len(copies) > 1:
         raise RuntimeError(
             "multiple installed UPG copies found for %s; specify/clean the agent target before proceeding"

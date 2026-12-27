@@ -43,11 +43,13 @@ def frontmatter(text):
             if current!="metadata" or ":" not in raw.strip():
                 errors.append("unsupported nested frontmatter: "+raw); continue
             k,v=raw.strip().split(":",1); k=k.strip()
+            if k in data.get("metadata", {}): errors.append("duplicate metadata field: "+k)
             try: data.setdefault("metadata",{})[k]=frontmatter_string(v.strip())
             except (ValueError,UnicodeError) as exc: errors.append("invalid frontmatter string metadata.%s: %s" % (k,exc))
         else:
             if ":" not in raw: errors.append("invalid frontmatter: "+raw); continue
             k,v=raw.split(":",1); k=k.strip(); v=v.strip()
+            if k in data: errors.append("duplicate frontmatter field: "+k)
             current=k if k=="metadata" else None
             if k=="metadata":
                 if v: errors.append("unsupported metadata value; expected nested string map")
