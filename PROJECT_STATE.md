@@ -12,6 +12,8 @@
 
 2026-12-27（Asia/Shanghai）已复核并移除五个旧测试目录。目录由旧沙箱账号创建，当前普通用户无法列举。管理员逐层确认只有空目录，按从内到外的顺序非递归删除，未更改权限。两个工作入口的处置结果与安装核验见[工单 #36](https://github.com/ouroboros965018276-collab/universal-project-governance/issues/36)。
 
-[RC21 工程矩阵](https://github.com/ouroboros965018276-collab/universal-project-governance/actions/runs/52025057956)按测试标识核对通过记录。平台专用测试在适用平台执行，版本受限模块在支持的解释器上展开。跳过记录仍按原环境列示。开发任务的离线重放、退役资料的一致性检查和真实模型试验分别记录，原始失败与证据不足的结论保持原样。
+工程矩阵按测试标识核对通过记录。平台专用测试在适用平台执行，版本受限模块在支持的解释器上展开。跳过记录仍按原环境列示。开发任务的离线重放、退役资料的一致性检查和真实模型试验分别记录，原始失败与证据不足的结论保持原样。
+
+[Windows 开发验收入口](qualification/adapters/README.md)按实际 CLI 版本登记。诊断、版本核验和任务执行受同一总时限约束。若宿主诊断失败或版本漂移，须先解决原因再派发。验收工具变更后应使用[当前冻结指纹](qualification/FREEZE.json)，旧指纹对应的结果保留原有边界。
 
 正式资格 **UNASSESSED**，locked **NOT_RUN**，跨 Agent 质量、token 与总耗时净收益 **NOT_ESTABLISHED**。未新增付费实测、系统自启、宿主常驻或权限模式变更。

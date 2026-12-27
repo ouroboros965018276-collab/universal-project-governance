@@ -818,6 +818,101 @@ class QualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "timeout budget too small"):
             tiny._environment()
 
+    def test_codex_profile_binds_cli_identity_and_keeps_one_deadline(self):
+        path = ROOT / "qualification/adapters/codex-cli-windows.json"
+        with patch.object(codex_cli, "native_cli", return_value=sys.executable), \
+             patch.object(codex_cli, "native_version", side_effect=["0.160.0", "0.180.0-alpha.5.1"]):
+            installed = CommandAdapter.from_path(path)
+            updated = CommandAdapter.from_path(path)
+        self.assertEqual(installed.identity()["host_tool_version"], "0.160.0")
+        self.assertEqual(updated.config["agent"]["scaffold_version"], "codex-cli-0.180.0-alpha.5.1")
+        self.assertNotEqual(installed.identity()["adapter_config_sha256"], updated.identity()["adapter_config_sha256"])
+        with patch.dict(os.environ, {"CODEX_CLI_PATH": "other-cli"}):
+            env = installed._environment()
+        self.assertEqual(env["CODEX_CLI_PATH"], sys.executable)
+        self.assertEqual(env["UPG_EXPECTED_CODEX_VERSION"], "0.160.0")
+        self.assertEqual(float(env["UPG_ADAPTER_PREFLIGHT_TIMEOUT_SECONDS"]), 180)
+        self.assertEqual(float(env["UPG_ADAPTER_TIMEOUT_SECONDS"]), 690)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for skill in (None, root / "different" / "skill"):
+                values = installed._control_values(root, root, "fixture", "", skill, None, "single")
+                for key in ("command", "skill_install_command"):
+                    helper = pathlib.Path(installed.config[key][1].format(**values))
+                    self.assertEqual(helper, path.parent / "codex_cli.py")
+        for budget in [0, -1, 870, 901, float("nan")]:
+            with self.subTest(budget=budget), self.assertRaisesRegex(ValueError, "timeout budget"):
+                CommandAdapter({"timeout_seconds": 900, "preflight_timeout_seconds": budget})._environment()
+
+    def test_cli_version_drift_stops_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            task, out = root / "input.txt", root / "report.json"
+            task.write_text("synthetic", encoding="utf-8")
+            with patch.dict(os.environ, {"CODEX_CLI_PATH": sys.executable, "UPG_EXPECTED_CODEX_VERSION": "0.160.0"}), \
+                 patch.object(codex_cli, "_host_preferences", return_value={}), \
+                 patch.object(codex_cli, "_preflight_windows_sandbox", return_value={}), \
+                 patch.object(codex_cli.subprocess, "run", return_value=SimpleNamespace(
+                     stdout=b"codex-cli 0.180.0-alpha.5.1\n", returncode=0)) as calls:
+                code = codex_cli.run(root, task, task, out, "fake", "fake", "")
+            self.assertEqual(code, 78)
+            calls.assert_called_once()
+            self.assertEqual(calls.call_args.args[0], [sys.executable, "--version"])
+            evidence = json.loads(out.read_text(encoding="utf-8"))["cli_identity"]
+            self.assertFalse(evidence["model_invoked"])
+            self.assertIn("version changed", evidence["reason"])
+
+    def test_native_cli_version_requires_successful_unambiguous_output(self):
+        for code, stdout in [(0, b""), (0, b"codex-cli 1.2.3\nother"), (1, b"codex-cli 1.2.3")]:
+            with patch.object(codex_cli.subprocess, "run", return_value=SimpleNamespace(
+                    stdout=stdout, returncode=code)), self.assertRaisesRegex(RuntimeError, "version"):
+                codex_cli.native_version("synthetic")
+
+    def test_identity_timeout_preserves_ready_sandbox_and_blocks_dispatch(self):
+        ready = {"backend": "elevated", "provisioning": "complete"}
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            task, out = root / "fixture", root / "out.json"
+            task.write_bytes(b"test")
+            with patch.dict(os.environ, {"UPG_EXPECTED_CODEX_VERSION": "1.2.3"}), \
+                 patch.object(codex_cli, "native_cli", return_value="synthetic"), \
+                 patch.object(codex_cli, "_host_preferences", return_value={}), \
+                 patch.object(codex_cli, "_preflight_windows_sandbox", return_value=ready), \
+                 patch.object(codex_cli, "native_version", side_effect=subprocess.TimeoutExpired("version", 10)), \
+                 patch.object(codex_cli.subprocess, "run") as model:
+                self.assertEqual(codex_cli.run(root, task, task, out, "test", "fake", ""), 124)
+            model.assert_not_called()
+            events = json.loads(out.read_text(encoding="utf-8"))["events"]
+            self.assertEqual(events["sandbox_preflight"], ready)
+            self.assertEqual(events["timeout_phase"], "cli_identity")
+            self.assertFalse(events["cli_identity"]["model_invoked"])
+
+    def test_success_wall_time_includes_readiness_and_dispatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            task, out = root / "fixture", root / "out.json"
+            task.write_bytes(b"test")
+            with patch.dict(os.environ, {"UPG_EXPECTED_CODEX_VERSION": ""}), \
+                 patch.object(codex_cli, "native_cli", return_value="synthetic"), \
+                 patch.object(codex_cli, "_host_preferences", return_value={}), \
+                 patch.object(codex_cli, "_preflight_windows_sandbox", return_value={}), \
+                 patch.object(codex_cli.time, "monotonic", side_effect=[1, 53, 58]), \
+                 patch.object(codex_cli.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")):
+                self.assertEqual(codex_cli.run(root, task, task, out, "test", "fake", ""), 0)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(data["usage"]["wall_time_seconds"], 57)
+            self.assertEqual(data["events"]["preparation_seconds"], 52)
+            self.assertEqual(data["events"]["task_seconds"], 5)
+
+    def test_doctor_nonzero_is_not_reported_as_sandbox_success(self):
+        checks = {"sandbox.helpers": {"status": "ok", "summary": "readable",
+                                      "details": {"sandbox provisioning": "complete"}}}
+        response = subprocess.CompletedProcess([], 1, json.dumps({"checks": checks}).encode(), b"")
+        with patch.object(codex_cli.sys, "platform", "win32"), \
+             patch.object(codex_cli.subprocess, "run", return_value=response), \
+             self.assertRaisesRegex(RuntimeError, "doctor exited 1"):
+            codex_cli._preflight_windows_sandbox("synthetic", {})
+
 
 if __name__ == "__main__":
     unittest.main()

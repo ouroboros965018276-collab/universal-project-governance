@@ -1,5 +1,5 @@
 {
-  "id": "codex-cli-windows-0.162.0-alpha.20",
+  "id": "codex-cli-windows",
   "kind": "command",
   "sandboxed": false,
   "workspace_isolation": "process",
@@ -12,7 +12,7 @@
   ],
   "command": [
     "{python}",
-    "{skill_path}/../qualification/adapters/codex_cli.py",
+    "{adapter_dir}/codex_cli.py",
     "run",
     "{workspace}",
     "{task_file}",
@@ -24,7 +24,7 @@
   ],
   "skill_install_command": [
     "{python}",
-    "{skill_path}/../qualification/adapters/codex_cli.py",
+    "{adapter_dir}/codex_cli.py",
     "install",
     "{workspace}",
     "{skill_path}"
@@ -52,13 +52,14 @@
     "WSS_PROXY"
   ],
   "timeout_seconds": 900,
+  "preflight_timeout_seconds": 180,
   "agent": {
     "family": "codex",
     "model_id": "gpt-6-luna",
-    "scaffold_version": "codex-cli-0.162.0-alpha.20"
+    "scaffold_version": "codex-cli-{codex_version}"
   },
   "host_tool": {
     "name": "Codex CLI",
-    "version": "0.162.0-alpha.20"
+    "version": "{codex_version}"
   }
 }

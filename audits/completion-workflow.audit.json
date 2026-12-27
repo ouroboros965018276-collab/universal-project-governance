@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "version": "3.0.0-rc.21",
-  "observed_at_utc": "2026-12-26T23:04:42.607070+00:00",
+  "observed_at_utc": "2026-12-27T00:19:48.047064+00:00",
   "baseline_revision": "1dbca3e02edf531195c6abba6532e884d4c36d18",
   "scope": "Tracked review, stage continuity and reporting. Scope and review obligations also apply to lightweight manual work.",
   "canonical_provenance": "third_party/upstream-sources.json",
-  "qualification_fingerprint": "sha256:7a406e2398c5609cac00081e2c61801d2027542c7aec3b0b28e739a57da654dc",
+  "qualification_fingerprint": "sha256:53b1a5c736504d4ed96644005c3f12167d38a146036cffd22fe094c503475f60",
   "review": [
     {
       "area": "Review scope",
@@ -36,6 +36,12 @@
       "risk": "Moving paths or mismatched inventory can invalidate the research record.",
       "control": "Pin the current tree and selected sections. Check the inventory identity and referential consistency offline.",
       "tests": "tests/test_upstream_sources.py"
+    },
+    {
+      "area": "Windows development verification",
+      "risk": "An outdated CLI label, a short readiness budget, and paths derived from the tested Skill could invalidate a control or hide a preparation failure.",
+      "control": "Resolve the CLI version at registration and verify before dispatch. Use the registered adapter directory, bounded readiness time and end-to-end elapsed time. Keep host checks distinct from model evidence.",
+      "tests": "tests/test_qualification.py"
     }
   ],
   "limits": [

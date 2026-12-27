@@ -89,6 +89,10 @@
       "type": "integer",
       "minimum": 1
     },
+    "preflight_timeout_seconds": {
+      "type": "integer",
+      "minimum": 1
+    },
     "usage_file": {
       "type": "string",
       "minLength": 1,

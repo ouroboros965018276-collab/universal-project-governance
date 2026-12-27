@@ -72,12 +72,13 @@ def main():
     output_dir = pathlib.Path(args.output_dir).resolve()
     if output_dir.exists():
         raise ValueError("smoke output directory already exists; preserve prior evidence and choose a new directory")
-    output_dir.mkdir(parents=True)
     round_id = "dev-smoke-" + uuid.uuid4().hex
     adapter = CommandAdapter.from_path(args.adapter)
     if not adapter.supports("skill_injection"):
         raise ValueError("A2 development smoke requires adapter capability skill_injection")
     manifest = build_manifest(adapter, args.scenario, round_id)
+    # A failed host probe must not consume an empty, non-reusable trial slot.
+    output_dir.mkdir(parents=True)
     manifest_path = output_dir / "registration.json"
     trial_path = output_dir / "trial.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")

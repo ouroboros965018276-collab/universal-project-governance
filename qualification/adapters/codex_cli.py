@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -164,9 +165,12 @@ def _preflight_windows_sandbox(codex, preferences, output_file=None, timeout_sec
     if not isinstance(details, dict):
         raise RuntimeError("Codex Windows sandbox preflight omitted sandbox diagnostics")
     provisioning = details.get("sandbox provisioning")
-    if checked.returncode != 0 or sandbox.get("status") != "ok" or provisioning != "complete":
+    if sandbox.get("status") != "ok" or provisioning != "complete":
         reason = details.get("error code") or sandbox.get("summary") or "sandbox status unavailable"
         raise RuntimeError("Codex Windows sandbox preflight failed: " + str(reason))
+    if checked.returncode:
+        # Preserve the separate failure even when the sandbox itself is ready.
+        raise RuntimeError("Codex doctor exited %d despite complete sandbox provisioning" % checked.returncode)
     return {
         "backend": details.get("sandbox backend"),
         "provisioning": provisioning,
@@ -216,19 +220,38 @@ def _write_raw(path, value):
     return len(data), hashlib.sha256(data).hexdigest()
 
 
-def run(workspace, task_file, condition_file, output_file, phase, model_id, skill_path):
-    workspace = pathlib.Path(workspace).resolve()
+def native_cli():
     # On Windows shutil.which("codex") usually finds the npm-generated .CMD
     # shim first. subprocess.run cannot execute that shim directly; its failure
     # looks like a Codex workspace-routing error because the Agent never starts.
     # Prefer the native CLI executable so the measured turn reaches Codex itself.
     host_cli = os.environ.get("CODEX_CLI_PATH")
-    if sys.platform == "win32" and host_cli and pathlib.Path(host_cli).is_file():
+    if host_cli and (sys.platform == "win32" or os.environ.get("UPG_EXPECTED_CODEX_VERSION")):
+        if not pathlib.Path(host_cli).is_absolute() or not pathlib.Path(host_cli).is_file():
+            raise RuntimeError("configured native Codex CLI executable is unavailable")
         codex = host_cli
     else:
         codex = shutil.which("codex.exe") if sys.platform == "win32" else shutil.which("codex")
     if not codex:
         raise RuntimeError("native Codex CLI executable is unavailable on PATH")
+    if sys.platform == "win32" and pathlib.Path(codex).suffix.lower() != ".exe":
+        raise RuntimeError("Windows Codex CLI requires a native executable")
+    return codex
+
+
+def native_version(executable, env=None):
+    """Read the CLI identity without starting a model turn."""
+    result = subprocess.run([executable, "--version"], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=10, env=env, check=False)
+    match = re.fullmatch(r"codex-cli ([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?)",
+                         _decode_output(result.stdout).strip())
+    if result.returncode or not match:
+        raise RuntimeError("native Codex CLI version could not be verified")
+    return match.group(1)
+
+
+def run(workspace, task_file, condition_file, output_file, phase, model_id, skill_path):
+    workspace = pathlib.Path(workspace).resolve()
     task = pathlib.Path(task_file).read_text(encoding="utf-8")
     condition = pathlib.Path(condition_file).read_text(encoding="utf-8").strip()
     skill = "Use $universal-project-governance for this maintained-project change." if skill_path else "Do not use or install a project governance Skill."
@@ -239,42 +262,42 @@ def run(workspace, task_file, condition_file, output_file, phase, model_id, skil
     host_preferences = {}
     preparation_phase = "host_config"
     preflight_started = time.monotonic()
+    sandbox_preflight = None
     try:
+        codex = native_cli()
         host_preferences = _host_preferences()
         preflight_timeout = float(os.environ.get("UPG_ADAPTER_PREFLIGHT_TIMEOUT_SECONDS", "30"))
         task_timeout = float(os.environ.get("UPG_ADAPTER_TIMEOUT_SECONDS", "870"))
         if not (0 < preflight_timeout < float("inf") and 0 < task_timeout < float("inf")): raise ValueError("timeouts must be positive finite values")
         preparation_phase = "preflight"
         sandbox_preflight = _preflight_windows_sandbox(codex, host_preferences, output_path, preflight_timeout)
-    except (OSError, RuntimeError, ValueError) as exc:
+        preparation_phase = "cli_identity"
+        expected = os.environ.get("UPG_EXPECTED_CODEX_VERSION")
+        if expected and native_version(codex) != expected:
+            raise RuntimeError("native Codex CLI version changed after registration")
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         reason = redact_text(str(exc))
         elapsed = time.monotonic() - preflight_started
-        timed_out = isinstance(exc, PreflightTimeoutError)
+        timed_out = isinstance(exc, (PreflightTimeoutError, subprocess.TimeoutExpired))
         exit_code = 124 if timed_out else 78
-        failure_category = "host_config_failed" if preparation_phase == "host_config" else "preflight_timed_out" if timed_out else "preflight_failed"
+        failure_category = preparation_phase + ("_timed_out" if timed_out else "_failed")
+        timeout_phase = "windows_sandbox_preflight" if preparation_phase == "preflight" else preparation_phase
+        failure = dict(status="timed_out" if timed_out else "failed", reason=reason,
+                       failure_category=failure_category, timed_out=timed_out, model_invoked=False)
+        observations = {"sandbox_preflight": failure}
+        if preparation_phase == "cli_identity":
+            observations = {"sandbox_preflight": sandbox_preflight, "cli_identity": failure}
         payload = {
             "usage": {"usage_available": False, "wall_time_seconds": elapsed},
             "events": {
                 "exit_code": exit_code,
                 "timed_out": timed_out,
                 "failure_category": failure_category,
-                "timeout_phase": "windows_sandbox_preflight" if timed_out else None,
-                "sandbox_preflight": {
-                    "status": "timed_out" if timed_out else "failed",
-                    "reason": reason,
-                    "failure_category": failure_category,
-                    "timed_out": timed_out,
-                    "model_invoked": False,
-                },
+                "timeout_phase": timeout_phase if timed_out else None,
+                **observations,
             },
             "host_adaptation": host_preferences,
-            "sandbox_preflight": {
-                "status": "timed_out" if timed_out else "failed",
-                "reason": reason,
-                "failure_category": failure_category,
-                "timed_out": timed_out,
-                "model_invoked": False,
-            },
+            **observations,
         }
         output_path.write_text(json.dumps(payload), encoding="utf-8")
         print("error: " + reason, file=sys.stderr)
@@ -322,10 +345,13 @@ def run(workspace, task_file, condition_file, output_file, phase, model_id, skil
         return_code = 124
         timed_out = True
     usage = _usage(stdout)
-    usage["wall_time_seconds"] = time.monotonic() - started
+    finished = time.monotonic()
+    usage["wall_time_seconds"] = finished - preflight_started
     stdout_bytes, stdout_sha = _write_raw(output_path.with_suffix(".stdout.raw"), stdout_raw)
     stderr_bytes, stderr_sha = _write_raw(output_path.with_suffix(".stderr.raw"), stderr_raw)
     events = _diagnostics(stdout, last_message, return_code, timed_out, stderr)
+    events["preparation_seconds"] = started - preflight_started
+    events["task_seconds"] = finished - started
     events["host_adaptation"] = host_preferences
     events["sandbox_preflight"] = sandbox_preflight
     payload = {

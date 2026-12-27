@@ -51,6 +51,10 @@ Formal behavioral trials report:
 
 The runner computes persistent governance artifact counts from the final workspace rather than trusting Agent self-report.
 
+The Windows profile resolves `{codex_version}` from the selected native CLI before registration. The resolved version participates in the adapter identity and scaffold version. The child reuses the selected path and checks its version again before dispatch. A missing executable, unreadable version or version mismatch blocks that run. Version equality alone cannot establish binary identity. The `{adapter_dir}` placeholder resolves the registered helper for all arms, including controls without a Skill.
+
+The 900-second Windows deadline includes up to 180 seconds for readiness, 690 seconds for the task and 30 seconds for wrapper overhead. A healthy local diagnostic can take longer than the generic 30-second allowance. Other profiles keep the default unless they declare `preflight_timeout_seconds`. Invalid budgets fail before dispatch. A readiness check never launches a model. The helper measures elapsed time from preparation through task exit and reports the two durations separately.
+
 ## Events
 
 Adapters may emit:

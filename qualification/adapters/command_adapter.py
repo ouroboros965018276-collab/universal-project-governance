@@ -14,6 +14,18 @@ class CommandAdapter(object):
     def __init__(self,config,base_dir=None):
         self.config=config
         self.base_dir=pathlib.Path(base_dir).resolve() if base_dir else pathlib.Path(__file__).resolve().parent
+        self._codex_path = None
+        host = config.get("host_tool", {})
+        if host.get("name") == "Codex CLI" and host.get("version") == "{codex_version}":
+            # Resolve before hashing or registering the trial. The child must
+            # use the same executable even if PATH changes after registration.
+            from .codex_cli import native_cli, native_version
+            executable = str(pathlib.Path(native_cli()).absolute())
+            version = native_version(executable, self._environment())
+            self._codex_path = executable
+            agent = dict(config["agent"])
+            agent["scaffold_version"] = agent["scaffold_version"].replace("{codex_version}", version)
+            self.config = dict(config, agent=agent, host_tool=dict(host, version=version))
 
     def identity(self):
         canonical=json.dumps(self.config,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
@@ -67,10 +79,15 @@ class CommandAdapter(object):
         env.update(self.config.get("environment",{}))
         outer_timeout=float(self.config.get("timeout_seconds",900))
         grace=max(0.05,min(30.0,outer_timeout*0.05))
-        preflight_timeout=grace
-        model_timeout=outer_timeout-2*grace
-        if model_timeout < 0.05:
+        # Host readiness and wrapper cleanup are separate costs. Neither can
+        # extend the outer deadline or consume the other phase's budget.
+        preflight_timeout=float(self.config.get("preflight_timeout_seconds", grace))
+        model_timeout=outer_timeout-grace-preflight_timeout
+        if not (0 < preflight_timeout < outer_timeout and 0.05 <= model_timeout < outer_timeout):
             raise ValueError("timeout budget too small for preflight, model call, and wrapper grace")
+        if self._codex_path:
+            env["CODEX_CLI_PATH"]=self._codex_path
+            env["UPG_EXPECTED_CODEX_VERSION"]=self.config["host_tool"]["version"]
         env["UPG_ADAPTER_PREFLIGHT_TIMEOUT_SECONDS"]=str(preflight_timeout)
         env["UPG_ADAPTER_TIMEOUT_SECONDS"]=str(model_timeout)
         if skill_path: env["UPG_SKILL_PATH"]=str(pathlib.Path(skill_path).resolve())
@@ -81,6 +98,7 @@ class CommandAdapter(object):
         checkpoint_file=control/"checkpoint.json"; checkpoint_file.write_text(json.dumps(checkpoint or {},indent=2),encoding="utf-8")
         output_file=control/"adapter-output.json"
         values={"workspace":str(workspace),"task_file":str(task_file),"condition_file":str(condition_file),"output_file":str(output_file),"checkpoint_file":str(checkpoint_file),"phase":phase,"skill_path":str(pathlib.Path(skill_path).resolve()) if skill_path else "","python":sys.executable}
+        values["adapter_dir"] = str(self.base_dir)
         return values
     def prepare_skill(self,workspace,task,condition,skill_path,checkpoint=None,phase="single"):
         if not skill_path or not self.config.get("skill_install_command"):
